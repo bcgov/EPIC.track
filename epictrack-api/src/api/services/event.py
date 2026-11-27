@@ -16,7 +16,7 @@ import copy
 import functools
 import re
 from datetime import datetime, timedelta
-from typing import Dict, List
+from typing import Dict, List, Optional
 from flask import current_app
 
 import pytz
@@ -54,9 +54,10 @@ from api.services.work_phase import WorkPhaseService
 from api.utils import demi_marks, util
 from api.utils.constants import CANADA_TIMEZONE
 from api.workplan.core.change import ChangeRefusedError, ChangeRequest, Changeset, plan_change
+from api.workplan.core.work_plan import WorkPlan
 from api.workplan.engine import runs_v2
 from api.workplan.work_backfill import backfill_work
-from api.workplan.work_plan_repository import WorkPlanRepository
+from api.workplan.work_plan_repository import NEW_MILESTONE, WorkPlanRepository
 from api.application_constants import MIN_WORK_START_DATE
 
 from ..utils.roles import Membership
@@ -84,6 +85,8 @@ class EventService:
         authorisation.check_auth(
             one_of_roles=one_of_roles, work_id=current_work_phase.work_id
         )
+        if runs_v2():
+            return cls._create_event_from_plan(data, current_work_phase, push_events, commit)
 
         all_work_events = cls.find_events(
             current_work_phase.work_id, None, PRIMARY_CATEGORIES
@@ -245,14 +248,7 @@ class EventService:
         """Save a milestone's dates through the v2 planner, with everything they move."""
         had_actual = event.actual_date is not None
         changes = None if current_app.config["SKIP_EVENT_LOGIC"] else cls._plan_change(event, data, push_events)
-        if changes is not None and changes.closed_phases:
-            work_events = cls.find_events(event.work_id, None, PRIMARY_CATEGORIES)
-            for phase_id, end_date in changes.closed_phases.items():
-                cls._check_phase_can_close(
-                    WorkPhase.find_by_id(phase_id),
-                    [e for e in work_events if e.event_configuration.work_phase_id == phase_id],
-                    datetime.combine(end_date, datetime.min.time()),
-                )
+        cls._check_phases_can_close(event.work_id, changes)
         event = event.update(data, commit=False)
         if changes is not None:
             WorkPlanRepository.save(event.work_id, changes)
@@ -263,8 +259,57 @@ class EventService:
             db.session.commit()
         return event
 
+    @classmethod
+    def _create_event_from_plan(cls, data: dict, work_phase: WorkPhase, push_events: bool, commit: bool) -> Event:
+        """Add a milestone through the v2 planner, with the children dated from it."""
+        configuration = cls._addable_configuration(data.get("event_configuration_id"), work_phase)
+        changes = None
+        if not current_app.config["SKIP_EVENT_LOGIC"]:
+            changes = cls._plan_addition(configuration, data, push_events)
+            cls._check_phases_can_close(work_phase.work_id, changes)
+        data["work_id"] = work_phase.work_id
+        event = Event(**data)
+        event.flush()
+        if changes is not None:
+            WorkPlanRepository.save(work_phase.work_id, changes, created={NEW_MILESTONE: event.id})
+        if event.actual_date:
+            cls._process_actions(event, data.get("outcome_id", None))
+            cls._post_process_actions(event, event.work_id)
+        if commit:
+            db.session.commit()
+        return event
+
     @staticmethod
-    def _plan_change(event: Event, data: dict, push_events: bool) -> Changeset:
+    def _addable_configuration(configuration_id: int, work_phase: WorkPhase) -> EventConfiguration:
+        """The configuration being added, if the add form would offer it for this phase."""
+        configuration = EventConfiguration.find_by_id(configuration_id) if configuration_id else None
+        if configuration is None or not configuration.is_active or configuration.work_phase_id != work_phase.id:
+            raise UnprocessableEntityError("Choose a milestone from this phase.")
+        if (configuration.event_position != EventPositionEnum.INTERMEDIATE
+                or configuration.anchor_configuration_id is not None
+                or configuration.visibility not in (EventTemplateVisibilityEnum.OPTIONAL,
+                                                    EventTemplateVisibilityEnum.SUGGESTED)):
+            raise UnprocessableEntityError(f"'{configuration.name}' can't be added to the phase.")
+        if configuration.visibility == EventTemplateVisibilityEnum.SUGGESTED and Event.query.filter_by(
+                event_configuration_id=configuration.id, is_active=True, is_deleted=False).first():
+            raise UnprocessableEntityError(f"'{configuration.name}' is already in the phase.")
+        return configuration
+
+    @classmethod
+    def _check_phases_can_close(cls, work_id: int, changes: Optional[Changeset]) -> None:
+        """Every phase a change completes has to pass the overage rules."""
+        if changes is None or not changes.closed_phases:
+            return
+        work_events = cls.find_events(work_id, None, PRIMARY_CATEGORIES)
+        for phase_id, end_date in changes.closed_phases.items():
+            cls._check_phase_can_close(
+                WorkPhase.find_by_id(phase_id),
+                [e for e in work_events if e.event_configuration.work_phase_id == phase_id],
+                datetime.combine(end_date, datetime.min.time()),
+            )
+
+    @classmethod
+    def _plan_change(cls, event: Event, data: dict, push_events: bool) -> Changeset:
         """Plan the change, or None for a milestone outside the work's sequence, which moves nothing else."""
         plan = WorkPlanRepository.load(event.work_id)
         if event.id not in plan.milestones:
@@ -275,6 +320,30 @@ class EventService:
             milestone_id=event.id, anticipated=anticipated.date(), actual=actual.date() if actual else None,
             number_of_days=data.get("number_of_days", event.number_of_days) or 0, push=bool(push_events),
         )
+        return cls._planned(plan, request)
+
+    @classmethod
+    def _plan_addition(cls, configuration: EventConfiguration, data: dict, push_events: bool) -> Changeset:
+        """Plan adding a milestone from this configuration."""
+        plan = WorkPlanRepository.load(configuration.work_phase.work_id)
+        if all(phase.id != configuration.work_phase_id for phase in plan.phases):
+            raise UnprocessableEntityError("Milestones can only be added to the work's active phases.")
+        anticipated = data.get("anticipated_date") or data.get("actual_date")
+        if anticipated is None:
+            raise UnprocessableEntityError("Give the milestone a date.")
+        actual = data.get("actual_date").date() if data.get("actual_date") else None
+        addition = WorkPlanRepository.addition(
+            configuration, data.get("name") or configuration.name, anticipated.date(), actual,
+            data.get("number_of_days") or 0,
+        )
+        request = ChangeRequest(
+            milestone_id=addition.milestone.id, anticipated=addition.milestone.anticipated, actual=actual,
+            number_of_days=addition.milestone.number_of_days, push=bool(push_events), adding=addition,
+        )
+        return cls._planned(plan, request)
+
+    @staticmethod
+    def _planned(plan: WorkPlan, request: ChangeRequest) -> Changeset:
         try:
             return plan_change(plan, request, datetime.now(CANADA_TIMEZONE).date())
         except ChangeRefusedError as error:
@@ -309,8 +378,8 @@ class EventService:
         number_of_days_to_be_pushed = cls._get_number_of_days_to_be_pushed(
             event_to_check, event_old_data, current_work_phase
         )
-        if runs_v2() and event_id:
-            result.update(cls._dry_run(event, data))
+        if runs_v2():
+            result.update(cls._dry_run(event if event_id else None, data, current_work_phase))
         elif number_of_days_to_be_pushed != 0:
             all_work_events = cls.find_events(
                 current_work_phase.work_id, None, PRIMARY_CATEGORIES
@@ -330,10 +399,14 @@ class EventService:
         return result
 
     @classmethod
-    def _dry_run(cls, event: Event, data: dict) -> dict:
+    def _dry_run(cls, event: Optional[Event], data: dict, work_phase: WorkPhase) -> dict:
         """What saving with a push would do, from the same planner as the save. A refusal is left to the save."""
         try:
-            changes = cls._plan_change(event, data, push_events=True)
+            if event is not None:
+                changes = cls._plan_change(event, data, push_events=True)
+            else:
+                configuration = cls._addable_configuration(data.get("event_configuration_id"), work_phase)
+                changes = cls._plan_addition(configuration, data, push_events=True)
         except UnprocessableEntityError:
             return {}
         if changes is None:
