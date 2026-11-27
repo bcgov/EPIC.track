@@ -14,15 +14,18 @@
 """Tests for adding milestones through the API, as the v2 engine plans them."""
 from datetime import datetime, timedelta
 from http import HTTPStatus
+from unittest.mock import patch
 
 import pytest
 
 from api.models import ActionConfiguration, CalendarEvent, Event, EventConfiguration, OutcomeConfiguration, Work
 from api.models import WorkCalendarEvent
 from api.models.action import ActionEnum
+from api.models.event_category import EventCategoryEnum
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.models.work import WorkStateEnum
 from api.utils.constants import CANADA_TIMEZONE
+from api.workplan.core.change import plan_change
 from tests.unit.workplan.work_plan_api import boundary, events, first_work, first_work_with, phases
 
 pytestmark = pytest.mark.usefixtures("v2")
@@ -72,9 +75,17 @@ def _phase_with(wanted):
     return find
 
 
-def test_an_optional_milestone_is_added_with_its_children(client, auth_header, session):
+def _has_child(calendar):
+    def wanted(configuration):
+        return any((child.event_category_id == EventCategoryEnum.CALENDAR.value) == calendar
+                   for child in _children(configuration))
+    return wanted
+
+
+@pytest.mark.parametrize("calendar", [True, False], ids=["calendar entries", "milestones"])
+def test_an_optional_milestone_is_added_with_its_children(client, auth_header, session, calendar):
     """Its children and calendar entries are created and dated from it, from its end when they're anchored there."""
-    _, (phase, configuration) = first_work_with(client, auth_header, session, _phase_with(_children))
+    _, (phase, configuration) = first_work_with(client, auth_header, session, _phase_with(_has_child(calendar)))
     day, days = _midway(phase), configuration.number_of_days or 0
     expected = {
         child.id: (day + timedelta(days=child.offset_days + (days if child.anchor_point.value == "END" else 0))).date()
@@ -182,10 +193,12 @@ def test_the_dry_run_for_an_addition_says_nothing_moves(client, auth_header, ses
     phase_id, request = phase.id, _request(configuration, _midway(phase))
 
     session.expunge_all()
-    check = client.post("/api/v1/milestones/check-events", json=request, headers=auth_header)
+    with patch("api.services.event.plan_change", wraps=plan_change) as planner:
+        check = client.post("/api/v1/milestones/check-events", json=request, headers=auth_header)
     saved = _add(client, auth_header, session, phase_id, request, push=True)
 
     assert check.status_code == HTTPStatus.OK, check.json
+    assert planner.call_args.args[1].adding is not None
     assert (check.json["subsequent_event_push_required"], check.json["days_pushed"]) == (False, 0)
     assert saved.status_code == HTTPStatus.CREATED, saved.json
     assert {event_id: session.get(Event, event_id).anticipated_date for event_id in before} == before

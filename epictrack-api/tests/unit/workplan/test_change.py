@@ -313,6 +313,14 @@ def test_an_added_milestone_dates_its_children_and_moves_nothing_else():
     assert (changes.milestones, changes.days_moved, changes.asks_to_push) == ({}, 0, False)
 
 
+def test_a_push_of_no_days_leaves_the_later_phases_alone():
+    """Nothing moves, so a later legislated END already past its deadline isn't reported as this change's doing."""
+    plan = _work()
+    plan.milestones[23].anticipated = _day(45)
+
+    assert _add(plan, 5, push=True).past_deadline is False
+
+
 def test_an_added_milestone_keeps_to_the_date_rules():
     """It can't be dated outside its phase, or done in the future."""
     with pytest.raises(ChangeRefusedError, match="outside its phase"):

@@ -184,6 +184,8 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
             self.moved.add(milestone.id)
 
     def _push(self, milestones: List[PlanMilestone], days: int):
+        if not days:
+            return
         for milestone in milestones:
             self._move(milestone, days)
             if milestone.position == tpl.END:
