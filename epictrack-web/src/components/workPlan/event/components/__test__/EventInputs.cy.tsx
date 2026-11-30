@@ -117,6 +117,59 @@ describe("Event extension and decision inputs", () => {
     cy.contains("57/60 characters left").should("exist");
   });
 
+  it("asks the cause of a time limit extension or suspension, and a suspension's estimate", () => {
+    cy.stub(eventsApi, "listInterruptionKinds")
+      .as("listInterruptionKinds")
+      .resolves([
+        {
+          id: 2,
+          code: "PROPONENT_EXTENSION",
+          name: "Proponent extension",
+          role: "TIME_LIMIT_EXTENSION",
+        },
+        {
+          id: 3,
+          code: "PROPONENT_SUSPENSION",
+          name: "Proponent suspension",
+          role: "TIME_LIMIT_SUSPENSION",
+        },
+      ]);
+    const mount = (role: string | null) =>
+      cy.mount(
+        <WorkplanContext.Provider
+          value={{
+            ...initialWorkPlanContext,
+            work: { id: 101, ea_act_id: 2, work_type_id: 6 } as any,
+          }}
+        >
+          <FormWrapper>
+            <ExtensionSuspensionInput
+              isFormFieldsLocked={false}
+              configuration={{ id: 1, role } as any}
+              kindRequired
+            />
+          </FormWrapper>
+        </WorkplanContext.Provider>,
+      );
+
+    mount("TIME_LIMIT_SUSPENSION");
+    cy.get("@listInterruptionKinds").should("have.been.calledWith", 6);
+    cy.get('[data-cy="interruption-kind"] input')
+      .first()
+      .click({ force: true });
+    cy.contains('[role="option"]', "Proponent suspension").should("exist");
+    cy.contains('[role="option"]', "Proponent extension").should("not.exist");
+    cy.contains("Estimated Days Suspended").should("exist");
+
+    mount("TIME_LIMIT_EXTENSION");
+    cy.get('[data-cy="interruption-kind"]').should("exist");
+    cy.contains("Estimated Days Suspended").should("not.exist");
+
+    mount(null);
+    cy.get('[data-cy="interruption-kind"]').should("not.exist");
+    cy.contains("Act Section").should("exist");
+  });
+
   it("renders PCP input fields and updates topic character counter", () => {
     cy.mount(
       <FormWrapper>

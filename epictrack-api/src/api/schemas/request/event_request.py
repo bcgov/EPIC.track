@@ -65,6 +65,11 @@ class MilestoneEventBodyParameterSchema(RequestBodyParameterSchema):
         allow_none=True,
     )
 
+    interruption_kind_id = fields.Int(
+        metadata={"description": "Who or what caused the extension/suspension: an interruption kind's id"},
+        allow_none=True,
+    )
+
     decision_maker_id = fields.Int(
         metadata={"description": "Decision maker ID of the decision event"},
         allow_none=True,

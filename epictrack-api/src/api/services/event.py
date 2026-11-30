@@ -48,6 +48,7 @@ from api.models.phase_code import PhaseCode, PhaseVisibilityEnum
 from api.models.project import Project
 from api.models.work_type import WorkType
 from api.schemas.response import EventResponseSchema
+from api.services.interruption_kind import InterruptionKindService
 from api.services.outcome_configuration import OutcomeConfigurationService
 from api.services.phase_overage_responsibility_service import PhaseOverageResponsibilityService
 from api.services.work_phase import WorkPhaseService
@@ -65,6 +66,9 @@ from ..utils.roles import Role as KeycloakRole
 from . import authorisation
 from .event_configuration import EventConfigurationService
 from .common_service import find_event_date, event_compare_func
+
+# The milestone roles that take an interruption kind, and what the user calls them.
+_INTERRUPTIONS = {"TIME_LIMIT_EXTENSION": "extension", "TIME_LIMIT_SUSPENSION": "suspension"}
 
 
 # pylint:disable=not-callable, too-many-lines
@@ -87,6 +91,7 @@ class EventService:
         )
         if runs_v2():
             return cls._create_event_from_plan(data, current_work_phase, push_events, commit)
+        cls._check_interruption_kind(EventConfiguration.find_by_id(data.get("event_configuration_id")), data)
 
         all_work_events = cls.find_events(
             current_work_phase.work_id, None, PRIMARY_CATEGORIES
@@ -186,6 +191,7 @@ class EventService:
         )
         if not event.is_active:
             raise UnprocessableEntityError("Event is inactive and cannot be updated")
+        cls._check_interruption_kind(event.event_configuration, data, event)
         if runs_v2():
             return cls._update_event_from_plan(event, data, push_events, commit)
 
@@ -263,6 +269,7 @@ class EventService:
     def _create_event_from_plan(cls, data: dict, work_phase: WorkPhase, push_events: bool, commit: bool) -> Event:
         """Add a milestone through the v2 planner, with the children dated from it."""
         configuration = cls._addable_configuration(data.get("event_configuration_id"), work_phase)
+        cls._check_interruption_kind(configuration, data)
         changes = None
         if not current_app.config["SKIP_EVENT_LOGIC"]:
             changes = cls._plan_addition(configuration, data, push_events)
@@ -294,6 +301,25 @@ class EventService:
                 event_configuration_id=configuration.id, is_active=True, is_deleted=False).first():
             raise UnprocessableEntityError(f"'{configuration.name}' is already in the phase.")
         return configuration
+
+    @staticmethod
+    def _check_interruption_kind(configuration: Optional[EventConfiguration], data: dict,
+                                 event: Optional[Event] = None) -> None:
+        """A kind given has to fit the milestone, and under v2 an extension or suspension being dated needs one."""
+        if configuration is None:
+            return
+        if data.get("interruption_kind_id") is not None:
+            InterruptionKindService.check_fits(data["interruption_kind_id"], configuration)
+            return
+        if configuration.role not in _INTERRUPTIONS:
+            return
+        # The kind the save leaves: a request can clear the stored one.
+        if "interruption_kind_id" not in data and event and event.interruption_kind_id is not None:
+            return
+        dating = data.get("actual_date") and not (event and event.actual_date)
+        if runs_v2() and dating:
+            raise UnprocessableEntityError(
+                f"Choose the kind of {_INTERRUPTIONS[configuration.role]} before entering its actual date.")
 
     @classmethod
     def _check_phases_can_close(cls, work_id: int, changes: Optional[Changeset]) -> None:

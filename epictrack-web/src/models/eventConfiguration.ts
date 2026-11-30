@@ -9,5 +9,7 @@ export default interface EventConfiguration {
   event_position: EventPosition;
   visibility: EventTemplateVisibility;
   work_phase_id: number;
-  start_at?: number;
+  role?: string | null;
+  /** Days from the phase start for a milestone with no anchor. */
+  offset_days?: number;
 }
