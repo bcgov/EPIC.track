@@ -30,7 +30,8 @@ from .work_plan import (  # noqa: F401 (ChangeRefusedError and Addition are impo
 class ChangeRequest:  # pylint: disable=too-many-instance-attributes
     """A milestone's new dates, and whether later planned milestones in its phase move with it."""
 
-    milestone_id: Key
+    # None for a pass that changes no milestone of its own, such as a re-plan.
+    milestone_id: Optional[Key]
     anticipated: date
     actual: Optional[date]
     number_of_days: int
@@ -116,6 +117,17 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
         self.added: Set[Key] = set()
         self.deleted: Set[Key] = set()
         self.deleted_calendar: Set[Key] = set()
+        self.days_moved = 0
+        self.asks_to_push = False
+        self.past_deadline = False
+        self._init_effects()
+        self.milestone: Optional[PlanMilestone] = None
+        self.phase: Optional[PlanPhase] = None
+        self.old_deadline: Optional[date] = None
+        self.old_deadlines: Set[Optional[date]] = set()
+        self.recording = self.aligning = False
+        if request.milestone_id is None:
+            return
         phase = plan.phase(request.adding.milestone.phase_id if request.adding else
                            plan.milestones[request.milestone_id].phase_id)
         # Taken before an addition goes in, so a new extension moves the deadline.
@@ -128,10 +140,6 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
         # Only recording a new actual date, or correcting one, aligns a boundary exactly.
         self.recording = request.actual is not None and (request.adding is not None or self.milestone.actual is None)
         self.aligning = self.recording or request.correcting
-        self.days_moved = 0
-        self.asks_to_push = False
-        self.past_deadline = False
-        self._init_effects()
 
     def _insert(self, addition: Addition):
         for milestone in [addition.milestone, *addition.children]:
@@ -480,7 +488,7 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
         for milestone in self.plan.milestones.values():
             touched = milestone.id in self.moved or (milestone.actual and milestone.phase_id in self.reshaped)
             # A date that was already outside its phase doesn't block the change, unless it's the one being set.
-            new_problem = milestone.id == self.milestone.id or milestone.id not in self.outside_before
+            new_problem = milestone is self.milestone or milestone.id not in self.outside_before
             if touched and new_problem and self._outside(milestone):
                 raise ChangeRefusedError(
                     f"'{milestone.name}' can't be dated outside its phase. Move the phase's end first.")

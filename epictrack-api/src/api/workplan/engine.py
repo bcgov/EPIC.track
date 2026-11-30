@@ -23,10 +23,15 @@ from api.workplan.core import template as tpl
 V1 = "v1"
 V2 = "v2"
 
-# Running works' ENDs were planned the Day Zero way, so they're counted that way until the cut-over re-plans them.
+# v1 plans every END the Day Zero way, so it counts every phase that way.
 V1_DAY_BASIS = tpl.DAY_ZERO
 
 
 def runs_v2() -> bool:
     """Whether this environment runs the template versions' engine."""
     return current_app.config.get("PHASE_ENGINE", V1) == V2
+
+
+def count_basis(day_basis: str) -> str:
+    """The basis a phase's days are counted on: its own under v2, and Day Zero under v1."""
+    return day_basis if runs_v2() else V1_DAY_BASIS
