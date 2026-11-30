@@ -74,6 +74,7 @@ class PlanPhase:  # pylint: disable=too-many-instance-attributes
     milestone_ids: List[Key] = field(default_factory=list)
     # The basis days are counted on, when it isn't the one the phase's END was planned on.
     count_basis: Optional[str] = None
+    suspended_since: Optional[date] = None
 
 
 @dataclass

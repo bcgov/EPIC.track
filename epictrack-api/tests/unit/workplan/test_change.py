@@ -18,6 +18,7 @@ import pytest
 
 from api.workplan.core import template as tpl
 from api.workplan.core.change import Addition, ChangeRefusedError, ChangeRequest, plan_change
+from api.workplan.core.days import TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION
 from api.workplan.core.work_plan import PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan
 
 DAY_0 = date(2026, 1, 1)
@@ -327,3 +328,174 @@ def test_an_added_milestone_keeps_to_the_date_rules():
         _add(_work(), 12)
     with pytest.raises(ChangeRefusedError, match="future"):
         _add(_work(), 5, actual=5, today=_day(4))
+
+
+def _on_clock(plan, milestone_id, role, day, days, actual=True, phase_id=2):
+    """Put an extension, suspension or resumption in the plan."""
+    plan.milestones[milestone_id] = _milestone(
+        milestone_id, phase_id, tpl.INTERMEDIATE, day, number_of_days=days, role=role,
+        actual=_day(day) if actual else None)
+    plan.phase(phase_id).milestone_ids.append(milestone_id)
+    return plan
+
+
+def _add_on_clock(plan, role, day, days, actual=True, push=False, phase_id=2, today=LATER):
+    milestone = _milestone("new", phase_id, tpl.INTERMEDIATE, day, number_of_days=days, role=role,
+                           actual=_day(day) if actual else None)
+    request = ChangeRequest("new", milestone.anticipated, milestone.actual, days, push, adding=Addition(milestone))
+    return plan_change(plan, request, today)
+
+
+@pytest.mark.parametrize("push, pushed", [(False, {}), (True, {22: 25, 24: 35})], ids=["no push", "push"])
+def test_a_dated_extension_moves_a_legislated_end_on_its_deadline(push, pushed):
+    """The END follows the deadline with or without a push, and the later phases follow the END."""
+    changes = _add_on_clock(_work(), TIME_LIMIT_EXTENSION, 15, 5, push=push)
+
+    assert _planned(changes) == {23: 45, 31: 46, 32: 55, 33: 65, **pushed}
+    assert (changes.days_moved, changes.asks_to_push, changes.past_deadline) == (5, True, False)
+
+
+def test_dating_a_planned_extension_moves_the_deadline():
+    """An extension already in the plan counts once its actual date is entered."""
+    plan = _on_clock(_work(), 25, TIME_LIMIT_EXTENSION, 15, 5, actual=False)
+
+    assert _planned(_change(plan, 25, actual=15)) == {23: 45, 31: 46, 32: 55, 33: 65}
+
+
+def test_an_undated_extension_moves_nothing_but_its_children():
+    """Its days don't count until it's dated, and moving its planned date pushes nothing."""
+    plan = _on_clock(_work(), 25, TIME_LIMIT_EXTENSION, 15, 5, actual=False)
+    plan.milestones[26] = _milestone(26, 2, tpl.INTERMEDIATE, 16, anchor_id=25, offset_days=1)
+    plan.phases[1].milestone_ids.append(26)
+
+    added = _add_on_clock(_work(), TIME_LIMIT_EXTENSION, 15, 5, actual=False, push=True)
+    moved = _change(plan, 25, day=17, push=True)
+
+    assert (added.milestones, added.days_moved) == ({}, 0)
+    assert (_planned(moved), moved.days_moved) == ({25: 17, 26: 18}, 0)
+
+
+def test_an_end_off_its_deadline_stays_when_the_deadline_moves():
+    """The Lead's plan for the END is kept, and the warning says whether it's still past the deadline."""
+    plan = _work()
+    plan.milestones[23].anticipated = _day(45)
+
+    short, enough = (_add_on_clock(plan, TIME_LIMIT_EXTENSION, 15, days) for days in (3, 10))
+
+    assert (23 in short.milestones, 23 in enough.milestones) == (False, False)
+    assert (short.past_deadline, enough.past_deadline) == (True, False)
+
+
+@pytest.mark.parametrize("push, pushed", [
+    (False, {}),
+    (True, {12: 9, 13: 14, 14: 11, 15: 12, 21: 15, 22: 24, 24: 34, 23: 44, 31: 45, 32: 54, 33: 64}),
+], ids=["no push", "push"])
+def test_an_extension_in_a_phase_without_a_deadline_is_a_push(push, pushed):
+    """With no legislated deadline, its days move only what a push moves, the END and the later phases included."""
+    changes = _add_on_clock(_work(), TIME_LIMIT_EXTENSION, 3, 4, push=push, phase_id=1)
+
+    assert _planned(changes) == pushed
+
+
+def test_a_dated_extension_s_days_are_part_of_the_record():
+    """They can't be changed once it's dated, though the rest of it can be saved."""
+    plan = _on_clock(_work(), 25, TIME_LIMIT_EXTENSION, 15, 5)
+
+    with pytest.raises(ChangeRefusedError, match="extension's days"):
+        _change(plan, 25, days=7)
+    assert _change(plan, 25).milestones == {}
+
+
+def test_a_suspension_moves_the_plan_by_its_estimate():
+    """The phase is suspended, and the END on its deadline and the later phases move by the estimate."""
+    changes = _add_on_clock(_work(), TIME_LIMIT_SUSPENSION, 15, 6, push=True)
+
+    assert _planned(changes) == {22: 26, 24: 36, 23: 46, 31: 47, 32: 56, 33: 66}
+    assert changes.phases[2] == {"end": _day(46), "suspended_since": _day(15)}
+
+
+def _suspended():
+    """Phase 2 suspended on day 15 with a 6-day estimate, its END on the deadline that gives."""
+    plan = _on_clock(_work(), 25, TIME_LIMIT_SUSPENSION, 15, 6)
+    for milestone_id in (23, 31, 32, 33):
+        plan.milestones[milestone_id].anticipated += timedelta(days=6)
+    plan.phases[1].end, plan.phases[1].suspended_since = _day(46), _day(15)
+    plan.phases[2].start, plan.phases[2].end = _day(47), _day(66)
+    return plan
+
+
+def test_revising_a_suspension_s_estimate_moves_the_plan_by_the_difference():
+    """Until the resumption, the Lead can revise the estimate."""
+    changes = _change(_suspended(), 25, days=9)
+
+    assert _planned(changes) == {23: 49, 31: 50, 32: 59, 33: 69}
+    assert changes.days_moved == 3
+
+
+def test_the_resumption_replaces_the_estimate_with_the_days_suspended():
+    """It records the days since the suspension, the plan moves by what the estimate missed, and the phase resumes."""
+    changes = _add_on_clock(_suspended(), TIME_LIMIT_RESUMPTION, 25, 3)
+
+    assert changes.added["new"].number_of_days == 10
+    assert _planned(changes) == {23: 50, 31: 51, 32: 60, 33: 70}
+    assert (changes.days_moved, changes.phases[2]["suspended_since"]) == (4, None)
+
+
+def _resumed():
+    """Phase 2 resumed on day 25 after 10 days suspended, its END on the deadline that gives."""
+    plan = _on_clock(_suspended(), 26, TIME_LIMIT_RESUMPTION, 25, 10)
+    for milestone_id in (23, 31, 32, 33):
+        plan.milestones[milestone_id].anticipated += timedelta(days=4)
+    plan.phases[1].end, plan.phases[1].suspended_since = _day(50), None
+    plan.phases[2].start, plan.phases[2].end = _day(51), _day(70)
+    return plan
+
+
+def test_a_phase_can_be_suspended_again_the_day_it_resumes():
+    """The new suspension is the running one, so its estimate moves the plan."""
+    changes = _add_on_clock(_resumed(), TIME_LIMIT_SUSPENSION, 25, 4)
+
+    assert _planned(changes) == {23: 54, 31: 55, 32: 64, 33: 74}
+    assert changes.phases[2]["suspended_since"] == _day(25)
+
+
+def _suspended_again(day):
+    """Phase 2 suspended again on `day` with a 4-day estimate, after resuming on day 25."""
+    plan = _on_clock(_resumed(), 27, TIME_LIMIT_SUSPENSION, day, 4)
+    plan.phases[1].suspended_since = _day(day)
+    return plan
+
+
+def test_a_suspension_started_the_day_the_last_one_resumed_can_be_revised():
+    """It's the running suspension, so revising its estimate moves the plan."""
+    assert _change(_suspended_again(25), 27, days=6).days_moved == 2
+
+
+def _closing_while_suspended():
+    plan = _suspended()
+    for milestone_id in (11, 13):
+        plan.milestones[milestone_id].actual = plan.milestones[milestone_id].anticipated
+    plan.phases[0].completed = True
+    return _change(plan, 23, actual=46)
+
+
+@pytest.mark.parametrize("change, refusal", [
+    (lambda: _add_on_clock(_suspended(), TIME_LIMIT_SUSPENSION, 20, 3), "already suspended"),
+    (lambda: _add_on_clock(_work(), TIME_LIMIT_RESUMPTION, 20, 0), "no suspension"),
+    (lambda: _add_on_clock(_suspended(), TIME_LIMIT_RESUMPTION, 12, 0), "before its suspension"),
+    (lambda: _change(_resumed(), 25, days=8), "has ended"),
+    (lambda: _change(_suspended_again(30), 25, days=8), "has ended"),
+    (_closing_while_suspended, "suspended phase"),
+], ids=["second suspension", "nothing to resume", "resumed first", "estimate after resuming",
+        "estimate of an earlier suspension", "closing"])
+def test_the_suspension_rules(change, refusal):
+    """One suspension at a time, each resumed after it starts, and a phase resumes before it completes."""
+    with pytest.raises(ChangeRefusedError, match=refusal):
+        change()
+
+
+def test_a_dated_resumption_s_days_are_part_of_the_record():
+    """They're the days it recorded, so they can't be changed, though the rest of it can be saved."""
+    with pytest.raises(ChangeRefusedError, match="resumption's days"):
+        _change(_resumed(), 26, days=3)
+    assert _change(_resumed(), 26).milestones == {}
