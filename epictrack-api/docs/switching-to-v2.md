@@ -26,11 +26,11 @@ Running it again changes nothing.
 Run the commands in the API pod: `oc exec deploy/<api deployment> -- sh -c 'cd /opt/app-root && FLASK_APP=manage.py flask <command>'`.
 
 1. Deploy a release with these commands. The environment is still on v1.
-2. Preview: `flask replan-works`. It lists each date that would change, by Lead and work, with the rule that moves it, and writes nothing. `--work-ids 1,2` limits it to some works. Share the preview with the Leads if they want to review it.
-3. Apply: `flask replan-works --apply`, and keep the output. It's the record of the old dates, along with the `_history` tables. Each work is saved in its own transaction, and its changes are sent to DEMI.
-4. Backfill: `flask backfill-works` brings every work's v2 settings, then its outcome effects, up to date.
+2. Backfill: `flask backfill-works` brings every work's v2 settings, then its outcome effects, up to date. The re-plan reads the settings, such as each phase's day basis, and the backfill moves no dates.
+3. Preview: `flask replan-works`. It lists each date that would change, by Lead and work, with the rule that moves it, and writes nothing. `--work-ids 1,2` limits it to some works. Share the preview with the Leads if they want to review it.
+4. Apply: `flask replan-works --apply`, and keep the output. It's the record of the old dates, along with the `_history` tables. Each work is saved in its own transaction, and its changes are sent to DEMI.
 5. Switch: set `phaseEngine: v2` in the environment's values, and roll out.
-6. Preview again. It should show nothing to re-plan: a date v1 saved between steps 3 and 5 may have planned a new Day Zero END, and `--apply` fixes it.
+6. Preview again. It should show nothing to re-plan: a date v1 saved between steps 4 and 5 may have planned a new Day Zero END, and `--apply` fixes it.
 
 ## Telling users
 

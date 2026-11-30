@@ -14,6 +14,7 @@
 """Tests for the commands run at the switch to v2, and for v2 counting each phase by its own basis."""
 from datetime import timedelta
 
+import pytest
 import sqlalchemy as sa
 
 from api.models import EventConfiguration, OutcomeConfiguration, OutcomeEffect
@@ -77,10 +78,11 @@ def test_the_preview_saves_nothing_and_apply_re_plans_only_the_works_named(
     assert "1 works, 0 re-planned" in again.output
 
 
-def test_only_running_works_are_re_planned(app, client, auth_header, session):
-    """A work that has ended keeps its plan, even when it's named."""
+@pytest.mark.parametrize("column, value", [("work_state", WorkStateEnum.COMPLETED), ("is_deleted", True)])
+def test_only_running_works_are_re_planned(app, client, auth_header, session, column, value):
+    """A work that has ended or been deleted keeps its plan, even when it's named."""
     work, (phase, _) = _v1_work(client, auth_header, session)
-    work.work_state = WorkStateEnum.COMPLETED
+    setattr(work, column, value)
     session.flush()
     planned = boundary(phase, END).anticipated_date
 

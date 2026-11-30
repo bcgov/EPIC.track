@@ -88,6 +88,17 @@ def test_day_zero_ends_and_completed_phases_stay():
     assert (_planned(result.changes), result.changes.phases, result.notes) == ({}, {}, [])
 
 
+def test_a_phase_with_a_recorded_end_is_left_alone_even_if_not_marked_complete():
+    """Its planned milestones stay where they are, and the next phase follows its END."""
+    plan = _work(_phase(1, 0, 30, limit=30, recorded={11, 19}, milestones=[_milestone(15, 1, 35)]),
+                 _phase(2, 31, 61, limit=30, basis=tpl.DAY_ZERO))
+    plan.phases[0].completed = False
+
+    result = replan(plan, LATER)
+
+    assert (_planned(result.changes), result.notes) == ({}, [])
+
+
 def test_planned_gaps_and_overlaps_close_and_each_phase_moves_with_its_milestones():
     """Children and calendar entries follow the milestones they're dated from."""
     child = _milestone(26, 2, 22, anchor_id=25, offset_days=2)
