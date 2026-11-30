@@ -42,6 +42,7 @@ export interface CalendarEvent {
 export interface MilestoneEvent {
   name: string;
   event_configuration_id: number;
+  interruption_kind_id?: number | null;
   event_configuration: EventConfiguration;
   anticipated_date: string;
   actual_date: string;
@@ -72,11 +73,21 @@ export interface MilestoneEventInput {
   high_priority?: boolean;
   act_section_id?: number;
   reason?: string;
+  interruption_kind_id?: number | null;
   decision_maker_id?: number;
   number_of_attendees?: number;
   number_of_responses?: number;
   start_at?: string;
   topic?: string;
+}
+
+/** Who or what caused an extension or suspension, such as the proponent. */
+export interface InterruptionKind {
+  id: number;
+  code: string;
+  name: string;
+  /** The milestone role it applies to. */
+  role: string;
 }
 
 /** A milestone on My Calendar, with its work and phase. */

@@ -5,6 +5,7 @@ import {
   EventPosition,
   EventsGridModel,
   EventTemplateVisibility,
+  InterruptionKind,
   MilestoneEvent,
   MilestoneEventDateCheck,
   MilestoneEventInput,
@@ -13,7 +14,7 @@ import EventConfiguration from "models/eventConfiguration";
 import { POSITION_ENUM } from "models/position";
 import { EVENT_STATUS } from "models/taskEvent";
 import { naturalSortCollator } from "utils";
-import { EventCategory, EventType } from "./ids";
+import { EventCategory, EventRole, EventType } from "./ids";
 
 type Config = EventConfiguration | null | undefined;
 
@@ -34,7 +35,12 @@ export const isOpenHouse = (config: Config) =>
   );
 
 export const isTimeLimitSuspension = (config: Config) =>
-  config?.event_type_id === EventType.TIME_LIMIT_SUSPENSION;
+  config?.role === EventRole.TIME_LIMIT_SUSPENSION;
+
+/** A Time Limit Extension or Suspension, which records its cause as an interruption kind. */
+export const takesInterruptionKind = (config: Config) =>
+  config?.role === EventRole.TIME_LIMIT_EXTENSION ||
+  config?.role === EventRole.TIME_LIMIT_SUSPENSION;
 
 export const isStartEvent = (config: Config) =>
   config?.event_position === EventPosition.START;
@@ -54,8 +60,37 @@ export const isDecisionCategory = (categoryId: unknown) =>
 
 // --- Event form ---
 
+/** A suspension's days are the Lead's estimate of how long it lasts. */
 export const requiresNumberOfDays = (config: Config) =>
-  config?.multiple_days === true || isExtension(config);
+  config?.multiple_days === true ||
+  isExtension(config) ||
+  isTimeLimitSuspension(config);
+
+/** The kinds that apply to a milestone of this role. */
+export const kindsFor = (kinds: InterruptionKind[], role?: string | null) =>
+  kinds.filter((kind) => kind.role === role);
+
+export const extensionKinds = (kinds: InterruptionKind[]) =>
+  kindsFor(kinds, EventRole.TIME_LIMIT_EXTENSION);
+
+/** The cause of an extension or suspension is needed when its actual date is entered. */
+export const requiresInterruptionKind = (
+  config: Config,
+  actualAdded: boolean,
+  event?: MilestoneEvent,
+) => actualAdded && !event?.actual_date && takesInterruptionKind(config);
+
+/** A suspension still running can have its estimate revised, though it's dated. */
+export const isEstimateRevisable = (
+  event: MilestoneEvent | undefined,
+  phaseSuspendedDate?: string | null,
+) =>
+  Boolean(
+    event?.actual_date &&
+    phaseSuspendedDate &&
+    isTimeLimitSuspension(event.event_configuration) &&
+    Moment(event.actual_date).isSame(phaseSuspendedDate, "day"),
+  );
 
 /** Decision outcome and decision maker, once the decision has happened. */
 export const requiresDecisionInputs = (config: Config, actualAdded: boolean) =>
@@ -93,10 +128,7 @@ export const dateLabels = (config: Config) => {
 /** The milestone type that extends a legislated phase's time limit. */
 export const findTimeLimitExtensionConfiguration = (
   configs: EventConfiguration[],
-) =>
-  configs.find(
-    (config) => config.event_type_id === EventType.TIME_LIMIT_EXTENSION,
-  );
+) => configs.find((config) => config.role === EventRole.TIME_LIMIT_EXTENSION);
 
 /** The extension covering a legislated phase's overage, dated with the END it lets close. */
 export const extensionForOverage = (
@@ -105,6 +137,7 @@ export const extensionForOverage = (
   days: number,
   actSectionId: number,
   reason: string,
+  interruptionKindId: number,
 ): MilestoneEventInput => ({
   name: config.name,
   event_configuration_id: config.id,
@@ -113,23 +146,26 @@ export const extensionForOverage = (
   number_of_days: days,
   act_section_id: actSectionId,
   reason: reason || undefined,
+  interruption_kind_id: interruptionKindId,
 });
 
 /** The milestone type a suspended phase must add next. */
 export const findResumptionConfiguration = (configs: EventConfiguration[]) =>
-  configs.find(
-    (config) => config.event_type_id === EventType.TIME_LIMIT_RESUMPTION,
-  );
+  configs.find((config) => config.role === EventRole.TIME_LIMIT_RESUMPTION);
 
-/** A new milestone's date: `start_at` days into the phase, else the phase start. */
+/** A new milestone's date: `offset_days` into the phase, else the phase start. */
 export const defaultAnticipatedDate = (
   config: Config,
   phaseStartDate?: string,
 ): Date | string | undefined => {
-  if (config && config.start_at !== undefined && phaseStartDate !== undefined) {
+  if (
+    config &&
+    config.offset_days !== undefined &&
+    phaseStartDate !== undefined
+  ) {
     const startAtDate = new Date(phaseStartDate);
     return new Date(
-      startAtDate.getTime() + config.start_at * 24 * 60 * 60 * 1000,
+      startAtDate.getTime() + config.offset_days * 24 * 60 * 60 * 1000,
     );
   }
   return phaseStartDate;

@@ -6,6 +6,7 @@ import {
   CalendarSearchOptions,
   EventPosition,
   EventTemplateVisibility,
+  InterruptionKind,
   MilestoneEvent,
   MilestoneEventDateCheck,
   MilestoneEventInput,
@@ -15,6 +16,7 @@ import {
   TrackCalendarItemDto,
   TrackDateCheckDto,
   TrackEventConfigurationDto,
+  TrackInterruptionKindDto,
   TrackMilestoneEventDto,
   TrackMilestoneWriteDto,
   TrackNamedOptionDto,
@@ -34,6 +36,7 @@ const WRITABLE_FIELDS = [
   "high_priority",
   "act_section_id",
   "reason",
+  "interruption_kind_id",
   "decision_maker_id",
   "number_of_attendees",
   "number_of_responses",
@@ -52,7 +55,8 @@ export const toEventConfiguration = (
   event_position: dto.event_position as EventPosition,
   visibility: dto.visibility as EventTemplateVisibility,
   work_phase_id: dto.work_phase_id,
-  start_at: dto.start_at == null ? undefined : Number(dto.start_at),
+  role: dto.role,
+  offset_days: dto.offset_days,
 });
 
 export const toMilestoneEvent = (
@@ -69,6 +73,7 @@ export const toMilestoneEvent = (
   high_priority: dto.high_priority,
   act_section_id: dto.act_section_id,
   reason: dto.reason,
+  interruption_kind_id: dto.interruption_kind_id,
   decision_maker_id: dto.decision_maker_id,
   number_of_attendees: dto.number_of_attendees,
   number_of_responses: dto.number_of_responses,
@@ -113,6 +118,15 @@ export const toDateCheck = (
   subsequent_event_push_required: dto.subsequent_event_push_required,
   days_pushed: dto.days_pushed,
   extension_days_required: dto.extension_days_required ?? 0,
+});
+
+export const toInterruptionKind = (
+  dto: TrackInterruptionKindDto,
+): InterruptionKind => ({
+  id: dto.id,
+  code: dto.code,
+  name: dto.name,
+  role: dto.role,
 });
 
 export const toNamedOption = (dto: TrackNamedOptionDto): ListType => ({

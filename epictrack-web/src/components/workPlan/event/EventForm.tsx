@@ -43,12 +43,14 @@ import {
   findResumptionConfiguration,
   findTimeLimitExtensionConfiguration,
   isAnticipatedDateLocked,
+  isEstimateRevisable,
   isPushPreconfirmed,
   isPushRequired,
   isStartEvent as isStartPositionEvent,
   isUnprocessableEventError,
   requiresActSection,
   requiresDecisionInputs,
+  requiresInterruptionKind,
   requiresNumberOfDays,
   showsDatePushWarning,
 } from "api/events";
@@ -108,6 +110,8 @@ const EventForm = ({
     useState<boolean>(false);
   const [lockDialogError, setLockDialogError] = useState<string>("");
   const [overageActSectionId, setOverageActSectionId] = useState<number>();
+  const [overageInterruptionKindId, setOverageInterruptionKindId] =
+    useState<number>();
   const [overageReason, setOverageReason] = useState("");
   const [selectedConfiguration, setSelectedConfiguration] =
     useState<EventConfiguration>();
@@ -169,8 +173,14 @@ const EventForm = ({
           then: () => yup.string().required("Please select the act section"),
           otherwise: () => yup.string().nullable(),
         }),
+        interruption_kind_id: yup.string().when([], {
+          is: () =>
+            requiresInterruptionKind(selectedConfiguration, actualAdded, event),
+          then: () => yup.string().required("Please select the cause"),
+          otherwise: () => yup.string().nullable(),
+        }),
       }),
-    [selectedConfiguration, actualAdded],
+    [selectedConfiguration, actualAdded, event],
   );
 
   const [workPhaseAdditionalInfo, setWorkPhaseAdditionalInfo] =
@@ -540,6 +550,7 @@ const EventForm = ({
         extensionDays,
         Number(overageActSectionId),
         overageReason,
+        Number(overageInterruptionKindId),
       ),
       true,
     );
@@ -627,6 +638,7 @@ const EventForm = ({
     unregister("outcome_id");
     unregister("number_of_days");
     unregister("act_section_id");
+    unregister("interruption_kind_id");
     unregister("reason");
     unregister("number_of_days");
     unregister("number_of_responses");
@@ -835,6 +847,12 @@ const EventForm = ({
                 <ExtensionInput
                   isFormFieldsLocked={isFormFieldsLocked}
                   onChangeDay={eventDateCheck}
+                  configuration={selectedConfiguration}
+                  kindRequired={requiresInterruptionKind(
+                    selectedConfiguration,
+                    actualAdded,
+                    event,
+                  )}
                 />
               </Then>
               <Else>
@@ -864,6 +882,19 @@ const EventForm = ({
             <When condition={inputs.suspension}>
               <ExtensionSuspensionInput
                 isFormFieldsLocked={isFormFieldsLocked}
+                configuration={selectedConfiguration}
+                kindRequired={requiresInterruptionKind(
+                  selectedConfiguration,
+                  actualAdded,
+                  event,
+                )}
+                estimateRevisable={isEstimateRevisable(
+                  event,
+                  selectedWorkPhase?.is_suspended
+                    ? selectedWorkPhase.suspended_date
+                    : null,
+                )}
+                onChangeDay={eventDateCheck}
               />
             </When>
             <Grid item xs={12}>
@@ -888,7 +919,9 @@ const EventForm = ({
           isOkRequired={!lockDialogError}
           okButtonText={extensionDays > 0 ? "Add extension and lock" : "Yes"}
           saveButtonProps={{
-            disabled: extensionDays > 0 && !overageActSectionId,
+            disabled:
+              extensionDays > 0 &&
+              (!overageActSectionId || !overageInterruptionKindId),
           }}
           cancelButtonText={lockDialogError ? "Go Back" : "No"}
           onOk={() => handleSaveEvent(undefined, pushEvents, true)}
@@ -903,8 +936,11 @@ const EventForm = ({
               days={extensionDays}
               endDate={getValues("actual_date") ?? undefined}
               eaActId={work?.ea_act_id}
+              workTypeId={work?.work_type_id}
               actSectionId={overageActSectionId}
               onActSectionChange={setOverageActSectionId}
+              interruptionKindId={overageInterruptionKindId}
+              onInterruptionKindChange={setOverageInterruptionKindId}
               reason={overageReason}
               onReasonChange={setOverageReason}
             />
