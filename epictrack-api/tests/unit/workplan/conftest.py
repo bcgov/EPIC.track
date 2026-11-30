@@ -15,6 +15,7 @@
 import pytest
 
 from api.models.history import versioned_session
+from api.workplan import engine
 
 
 @pytest.fixture
@@ -22,3 +23,11 @@ def history(session):
     """Write history rows in the test's session, as the app's session does. The session fixture doesn't."""
     versioned_session(session)
     return session
+
+
+@pytest.fixture
+def v2(app):
+    """Run the v2 engine for one test."""
+    app.config["PHASE_ENGINE"] = engine.V2
+    yield
+    app.config["PHASE_ENGINE"] = engine.V1

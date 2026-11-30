@@ -14,16 +14,19 @@
 """A work's plan as plain data: its phases, milestones and calendar entries, with dates to the day."""
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 
 from . import template as tpl
+
+# A milestone's id, or a temporary key for one being added.
+Key = Union[int, str]
 
 
 @dataclass
 class PlanMilestone:  # pylint: disable=too-many-instance-attributes
     """A milestone of the work."""
 
-    id: int
+    id: Key
     phase_id: int
     position: str
     anticipated: date
@@ -32,11 +35,12 @@ class PlanMilestone:  # pylint: disable=too-many-instance-attributes
     number_of_days: int = 0
     role: Optional[str] = None
     # The milestone a child is dated from, and how.
-    anchor_id: Optional[int] = None
+    anchor_id: Optional[Key] = None
     anchor_point: str = tpl.START
     offset_days: int = 0
     # Only primary-category milestones push others or are pushed.
     in_cascade: bool = True
+    configuration_id: Optional[int] = None
 
     @property
     def date(self) -> date:
@@ -48,11 +52,12 @@ class PlanMilestone:  # pylint: disable=too-many-instance-attributes
 class PlanCalendarEntry:
     """A calendar entry dated from a milestone."""
 
-    id: int
-    anchor_id: int
+    id: Key
+    anchor_id: Key
     anchor_point: str
     offset_days: int
     anticipated: date
+    configuration_id: Optional[int] = None
 
 
 @dataclass
@@ -66,7 +71,7 @@ class PlanPhase:  # pylint: disable=too-many-instance-attributes
     completed: bool
     start: date
     end: date
-    milestone_ids: List[int] = field(default_factory=list)
+    milestone_ids: List[Key] = field(default_factory=list)
     # The basis days are counted on, when it isn't the one the phase's END was planned on.
     count_basis: Optional[str] = None
 
@@ -78,7 +83,7 @@ class WorkPlan:
     work_id: int
     current_phase_id: Optional[int]
     phases: List[PlanPhase]
-    milestones: Dict[int, PlanMilestone]
+    milestones: Dict[Key, PlanMilestone]
     calendar: List[PlanCalendarEntry] = field(default_factory=list)
     work_start: Optional[date] = None
 

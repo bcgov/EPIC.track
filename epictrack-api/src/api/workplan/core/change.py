@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Set
 
 from . import template as tpl
 from .days import Milestone, deadline
-from .work_plan import PlanMilestone, PlanPhase, WorkPlan
+from .work_plan import Key, PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan
 
 
 class ChangeRefusedError(Exception):
@@ -32,14 +32,24 @@ class ChangeRefusedError(Exception):
 
 
 @dataclass
-class ChangeRequest:
+class Addition:
+    """A milestone being added, with the children dated from it, all on temporary keys."""
+
+    milestone: PlanMilestone
+    children: List[PlanMilestone] = field(default_factory=list)
+    calendar: List[PlanCalendarEntry] = field(default_factory=list)
+
+
+@dataclass
+class ChangeRequest:  # pylint: disable=too-many-instance-attributes
     """A milestone's new dates, and whether later planned milestones in its phase move with it."""
 
-    milestone_id: int
+    milestone_id: Key
     anticipated: date
     actual: Optional[date]
     number_of_days: int
     push: bool
+    adding: Optional[Addition] = None
 
 
 @dataclass
@@ -47,10 +57,13 @@ class Changeset:  # pylint: disable=too-many-instance-attributes
     """What a change sets or moves, and what the dry run tells the user."""
 
     # {milestone id: {"anticipated": date, "actual": date}}, only what changed
-    milestones: Dict[int, Dict[str, Optional[date]]] = field(default_factory=dict)
+    milestones: Dict[Key, Dict[str, Optional[date]]] = field(default_factory=dict)
     # {phase id: {"start": date, "end": date, "completed": bool}}, only what changed
     phases: Dict[int, dict] = field(default_factory=dict)
-    calendar: Dict[int, date] = field(default_factory=dict)
+    calendar: Dict[Key, date] = field(default_factory=dict)
+    # What the change adds, by temporary key.
+    added: Dict[Key, PlanMilestone] = field(default_factory=dict)
+    added_calendar: Dict[Key, PlanCalendarEntry] = field(default_factory=dict)
     current_phase_id: Optional[int] = None
     work_completed: bool = False
     work_start: Optional[date] = None
@@ -78,8 +91,9 @@ _POSITION_ORDER = {tpl.START: 0, tpl.INTERMEDIATE: 1, tpl.END: 2}
 
 
 def _order(milestone: PlanMilestone) -> tuple:
-    # On the same day, a phase's START comes first and its END last.
-    return milestone.date, _POSITION_ORDER[milestone.position], milestone.id
+    # On the same day: START first, END last, and a milestone being added after the others.
+    added = isinstance(milestone.id, str)
+    return milestone.date, _POSITION_ORDER[milestone.position], added, str(milestone.id) if added else milestone.id
 
 
 class _Planner:  # pylint: disable=too-many-instance-attributes
@@ -87,20 +101,30 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
         self.plan = plan
         self.request = request
         self.today = today
-        self.milestone = plan.milestones[request.milestone_id]
-        self.phase = plan.phase(self.milestone.phase_id)
         # Milestones whose dates this change sets or moves, and phases whose bounds move: only these are checked,
         # so a work with dates outside the rules can still be edited.
-        self.moved: Set[int] = set()
+        self.moved: Set[Key] = set()
         self.reshaped: Set[int] = set()
         self.closing: Set[int] = set()
         self.outside_before = {m.id for m in plan.milestones.values() if self._outside(m)}
         self.inverted_before = {phase.id for phase in plan.phases if phase.end < phase.start}
+        self.added: Set[Key] = set()
+        if request.adding:
+            self._insert(copy.deepcopy(request.adding))
+        self.milestone = plan.milestones[request.milestone_id]
+        self.phase = plan.phase(self.milestone.phase_id)
         # Only recording a new actual date aligns a boundary exactly.
-        self.recording = request.actual is not None and self.milestone.actual is None
+        self.recording = request.actual is not None and (request.adding is not None or self.milestone.actual is None)
         self.days_moved = 0
         self.asks_to_push = False
         self.past_deadline = False
+
+    def _insert(self, addition: Addition):
+        for milestone in [addition.milestone, *addition.children]:
+            self.plan.milestones[milestone.id] = milestone
+            self.plan.phase(milestone.phase_id).milestone_ids.append(milestone.id)
+            self.added.add(milestone.id)
+        self.plan.calendar.extend(addition.calendar)
 
     def run(self):
         """Set the milestone's dates and carry the change through the work."""
@@ -129,7 +153,8 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
 
     def _check_request(self):
         milestone, request = self.milestone, self.request
-        if request.actual and request.actual != milestone.actual and request.actual > self.today:
+        changed = request.adding is not None or request.actual != milestone.actual
+        if request.actual and changed and request.actual > self.today:
             raise ChangeRefusedError("An actual date can't be in the future.")
         if milestone.actual and request.actual != milestone.actual:
             raise ChangeRefusedError("An actual date that's already entered can't be changed yet.")
@@ -159,6 +184,8 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
             self.moved.add(milestone.id)
 
     def _push(self, milestones: List[PlanMilestone], days: int):
+        if not days:
+            return
         for milestone in milestones:
             self._move(milestone, days)
             if milestone.position == tpl.END:
@@ -296,6 +323,9 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
         """What differs from the plan before the change."""
         result = Changeset(days_moved=self.days_moved, asks_to_push=self.asks_to_push, past_deadline=self.past_deadline)
         for milestone_id, milestone in self.plan.milestones.items():
+            if milestone_id in self.added:
+                result.added[milestone_id] = milestone
+                continue
             old = before.milestones[milestone_id]
             for name in ("anticipated", "actual"):
                 if getattr(milestone, name) != getattr(old, name):
@@ -309,6 +339,8 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
         for entry, old in zip(self.plan.calendar, before.calendar):
             if entry.anticipated != old.anticipated:
                 result.calendar[entry.id] = entry.anticipated
+        for entry in self.plan.calendar[len(before.calendar):]:
+            result.added_calendar[entry.id] = entry
         # Only closing a phase moves the work on: an ended work keeps its current phase and state.
         if result.closed_phases:
             current = next((phase.id for phase in self.plan.phases if not phase.completed), None)
