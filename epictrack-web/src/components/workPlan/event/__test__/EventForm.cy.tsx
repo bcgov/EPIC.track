@@ -71,6 +71,71 @@ const baseEvent = {
   actual_date: null,
 } as any;
 
+const INTERRUPTION_KINDS = [
+  {
+    id: 1,
+    code: "EAO_EXTENSION",
+    name: "EAO-side extension",
+    role: "TIME_LIMIT_EXTENSION",
+  },
+  {
+    id: 2,
+    code: "PROPONENT_EXTENSION",
+    name: "Proponent extension",
+    role: "TIME_LIMIT_EXTENSION",
+  },
+  {
+    id: 3,
+    code: "PROPONENT_SUSPENSION",
+    name: "Proponent suspension",
+    role: "TIME_LIMIT_SUSPENSION",
+  },
+  {
+    id: 4,
+    code: "FORCE_MAJEURE_SUSPENSION",
+    name: "Force majeure suspension",
+    role: "TIME_LIMIT_SUSPENSION",
+  },
+];
+
+const suspensionConfiguration = {
+  ...existingEvent.event_configuration,
+  event_category_id: EventCategory.SUSPENSION,
+  role: "TIME_LIMIT_SUSPENSION",
+};
+
+/** Mounts the form for a suspension, in a phase suspended since `suspendedDate` unless it's null. */
+const mountSuspension = (
+  event: any,
+  isFormFieldsLocked: boolean,
+  suspendedDate: string | null,
+) =>
+  cy.mount(
+    <WorkplanContext.Provider
+      value={{
+        ...initialWorkPlanContext,
+        work: { id: 101, ea_act_id: 3, work_type_id: 6 } as any,
+        selectedWorkPhase: {
+          work_phase: {
+            id: 55,
+            start_date: "2026-03-01T00:00:00.000Z",
+            legislated: true,
+            is_suspended: suspendedDate !== null,
+            suspended_date: suspendedDate,
+          },
+        } as any,
+      }}
+    >
+      <EventProvider>
+        <EventForm
+          onSave={cy.stub()}
+          event={event}
+          isFormFieldsLocked={isFormFieldsLocked}
+        />
+      </EventProvider>
+    </WorkplanContext.Provider>,
+  );
+
 describe("EventForm", () => {
   beforeEach(() => {
     setupIntercepts(endpoints);
@@ -78,6 +143,7 @@ describe("EventForm", () => {
     cy.stub(eventsApi, "listActSections").resolves([
       { id: 1, name: "Section 1" },
     ]);
+    cy.stub(eventsApi, "listInterruptionKinds").resolves(INTERRUPTION_KINDS);
 
     cy.stub(workPhasesApi, "getInfo").resolves(undefined);
   });
@@ -230,25 +296,59 @@ describe("EventForm", () => {
   it("renders suspension-specific fields for time limit suspension events", () => {
     const suspensionEvent = {
       ...baseEvent,
-      event_configuration: {
-        ...baseEvent.event_configuration,
-        event_category_id: EventCategory.MILESTONE,
-        event_type_id: EventType.TIME_LIMIT_SUSPENSION,
-      },
+      event_configuration: suspensionConfiguration,
     } as any;
 
-    cy.mount(
-      <EventProvider>
-        <EventForm
-          onSave={cy.stub()}
-          event={suspensionEvent}
-          isFormFieldsLocked={false}
-        />
-      </EventProvider>,
-    );
+    mountSuspension(suspensionEvent, false, null);
 
+    cy.contains("Cause").should("exist");
+    cy.contains("Estimated Days Suspended").should("exist");
     cy.contains("Act Section").should("exist");
     cy.contains("Reason").should("exist");
+  });
+
+  it("asks for the cause when a suspension's actual date is entered", () => {
+    cy.stub(eventsApi, "checkDatePush").resolves({
+      phase_end_push_required: false,
+      subsequent_event_push_required: false,
+      days_pushed: 0,
+      extension_days_required: 0,
+    });
+    cy.stub(eventsApi, "update").as("update");
+    const plannedSuspension = {
+      ...baseEvent,
+      event_configuration: suspensionConfiguration,
+      act_section_id: 1,
+      number_of_days: 20,
+    } as any;
+
+    mountSuspension(plannedSuspension, false, null);
+    cy.get("#actual_date")
+      .parents(".MuiFormControl-root")
+      .first()
+      .find("button")
+      .click();
+    cy.contains('[role="gridcell"]', /^22$/).click();
+    cy.get("#event-form").submit();
+
+    cy.contains("Please select the cause").should("exist");
+    cy.get("@update").should("not.have.been.called");
+  });
+
+  it("keeps the running suspension's estimate editable once it's dated", () => {
+    const datedSuspension = {
+      ...existingEvent,
+      event_configuration: suspensionConfiguration,
+      actual_date: "2026-04-02T07:00:00.000Z",
+      number_of_days: 20,
+    } as any;
+
+    mountSuspension(datedSuspension, true, "2026-04-02T07:00:00.000Z");
+    cy.get('[data-cy="suspension-estimate"] input').should("be.enabled");
+    cy.get('input[placeholder="Title"]').should("be.disabled");
+
+    mountSuspension(datedSuspension, true, null);
+    cy.get('[data-cy="suspension-estimate"] input').should("be.disabled");
   });
 
   it("disables key controls when form fields are locked", () => {
@@ -347,8 +447,8 @@ describe("EventForm", () => {
         {
           id: 301,
           name: "Resume Clock",
-          event_category_id: EventCategory.MILESTONE,
-          event_type_id: EventType.TIME_LIMIT_RESUMPTION,
+          event_category_id: EventCategory.SUSPENSION,
+          role: "TIME_LIMIT_RESUMPTION",
           multiple_days: false,
           event_position: EventPosition.INTERMEDIATE,
         },
@@ -496,8 +596,8 @@ describe("EventForm", () => {
       {
         id: 301,
         name: "Resume Clock",
-        event_category_id: EventCategory.MILESTONE,
-        event_type_id: EventType.TIME_LIMIT_RESUMPTION,
+        event_category_id: EventCategory.SUSPENSION,
+        role: "TIME_LIMIT_RESUMPTION",
         multiple_days: false,
         event_position: EventPosition.INTERMEDIATE,
       },
@@ -574,7 +674,7 @@ describe("EventForm", () => {
       id: 7,
       name: "s.38 Extension of Time Limit",
       event_category_id: EventCategory.EXTENSION,
-      event_type_id: EventType.TIME_LIMIT_EXTENSION,
+      role: "TIME_LIMIT_EXTENSION",
       multiple_days: false,
       event_position: EventPosition.INTERMEDIATE,
     };
@@ -590,7 +690,7 @@ describe("EventForm", () => {
         <WorkplanContext.Provider
           value={{
             ...initialWorkPlanContext,
-            work: { id: 101, ea_act_id: 3 } as any,
+            work: { id: 101, ea_act_id: 3, work_type_id: 6 } as any,
             selectedWorkPhase: {
               work_phase: {
                 id: 55,
@@ -619,6 +719,11 @@ describe("EventForm", () => {
       cy.get("@check").should("have.been.called");
       cy.get("#event-form").submit();
     };
+    const pickCause = () =>
+      cy
+        .get('[data-cy="overage-interruption-kind"] input')
+        .click({ force: true })
+        .type("Proponent extension{enter}", { force: true });
 
     it("adds the extension first, then saves the END with the date it pushed", () => {
       cy.stub(eventsApi, "listConfigurations").resolves([
@@ -653,6 +758,10 @@ describe("EventForm", () => {
       cy.get('[data-cy="overage-act-section"] input')
         .click({ force: true })
         .type("Section 1{enter}", { force: true });
+      cy.contains('[role="dialog"] button', "Add extension and lock").should(
+        "be.disabled",
+      );
+      pickCause();
       cy.get('[data-cy="overage-reason"] textarea')
         .first()
         .type("Signed with the decision");
@@ -674,6 +783,7 @@ describe("EventForm", () => {
             number_of_days: 5,
             act_section_id: 1,
             reason: "Signed with the decision",
+            interruption_kind_id: 2,
           });
           expect(eventId).to.equal(77);
           expect(extension.actual_date).to.equal(String(end.actual_date));
@@ -706,6 +816,7 @@ describe("EventForm", () => {
       update.onSecondCall().resolves({ ...endEvent } as any);
 
       mountEnd();
+      pickCause();
       cy.get('[data-cy="overage-act-section"] input')
         .click({ force: true })
         .type("Section 1{enter}", { force: true });
@@ -737,6 +848,7 @@ describe("EventForm", () => {
       cy.stub(eventsApi, "update").as("update");
 
       mountEnd();
+      pickCause();
       cy.get('[data-cy="overage-act-section"] input')
         .click({ force: true })
         .type("Section 1{enter}", { force: true });

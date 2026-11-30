@@ -9,7 +9,7 @@ import {
 } from "models/event";
 import EventConfiguration from "models/eventConfiguration";
 import { EVENT_STATUS } from "models/taskEvent";
-import { EventCategory, EventType } from "../ids";
+import { EventCategory, EventRole, EventType } from "../ids";
 import {
   DECISION_MAKER_POSITION_IDS,
   calendarIconKey,
@@ -20,20 +20,25 @@ import {
   eventInputs,
   extensionDaysRequired,
   extensionForOverage,
+  extensionKinds,
   findResumptionConfiguration,
   findTimeLimitExtensionConfiguration,
   isAnticipatedDateLocked,
   isDecisionCategory,
   isEndEventOutOfOrder,
+  isEstimateRevisable,
   isPushPreconfirmed,
   isPushRequired,
   isStartOrEndEvent,
   isUnprocessableEventError,
+  kindsFor,
   milestoneToRow,
   requiresActSection,
   requiresDecisionInputs,
+  requiresInterruptionKind,
   requiresNumberOfDays,
   showsDatePushWarning,
+  takesInterruptionKind,
 } from "../rules";
 
 const config = (overrides: Partial<EventConfiguration> = {}) =>
@@ -50,8 +55,17 @@ const config = (overrides: Partial<EventConfiguration> = {}) =>
   }) as EventConfiguration;
 
 const extension = config({ event_category_id: EventCategory.EXTENSION });
+const timeLimitExtension = config({
+  id: 7,
+  name: "s.38 Extension of Time Limit",
+  event_category_id: EventCategory.EXTENSION,
+  role: EventRole.TIME_LIMIT_EXTENSION,
+});
 const decision = config({ event_category_id: EventCategory.DECISION });
-const suspension = config({ event_type_id: EventType.TIME_LIMIT_SUSPENSION });
+const suspension = config({
+  event_category_id: EventCategory.SUSPENSION,
+  role: EventRole.TIME_LIMIT_SUSPENSION,
+});
 const multiDay = config({ multiple_days: true });
 const endEvent = config({ event_position: EventPosition.END });
 const startEvent = config({ event_position: EventPosition.START });
@@ -114,6 +128,7 @@ describe("event rules", () => {
   it("requires the fields each kind of event needs", () => {
     expect(requiresNumberOfDays(multiDay)).to.equal(true);
     expect(requiresNumberOfDays(extension)).to.equal(true);
+    expect(requiresNumberOfDays(suspension)).to.equal(true);
     expect(requiresNumberOfDays(config())).to.equal(false);
 
     expect(requiresDecisionInputs(decision, true)).to.equal(true);
@@ -123,6 +138,68 @@ describe("event rules", () => {
     expect(requiresActSection(extension)).to.equal(true);
     expect(requiresActSection(suspension)).to.equal(true);
     expect(requiresActSection(config())).to.equal(false);
+  });
+
+  it("asks for the cause of a time limit extension or suspension once it's dated", () => {
+    expect(takesInterruptionKind(timeLimitExtension)).to.equal(true);
+    expect(takesInterruptionKind(suspension)).to.equal(true);
+    expect(takesInterruptionKind(extension)).to.equal(false);
+    expect(requiresInterruptionKind(timeLimitExtension, true)).to.equal(true);
+    expect(requiresInterruptionKind(timeLimitExtension, false)).to.equal(false);
+    expect(requiresInterruptionKind(config(), true)).to.equal(false);
+    // One dated before is locked, so it saves without a cause.
+    const datedBefore = {
+      ...milestone(timeLimitExtension),
+      actual_date: "2026-04-02T07:00:00.000Z",
+    } as MilestoneEvent;
+    expect(
+      requiresInterruptionKind(timeLimitExtension, true, datedBefore),
+    ).to.equal(false);
+  });
+
+  it("offers the kinds for the milestone's role", () => {
+    const kinds = [
+      {
+        id: 1,
+        code: "EAO_EXTENSION",
+        name: "EAO-side extension",
+        role: EventRole.TIME_LIMIT_EXTENSION,
+      },
+      {
+        id: 3,
+        code: "PROPONENT_SUSPENSION",
+        name: "Proponent suspension",
+        role: EventRole.TIME_LIMIT_SUSPENSION,
+      },
+    ];
+    expect(kindsFor(kinds, EventRole.TIME_LIMIT_SUSPENSION)).to.deep.equal([
+      kinds[1],
+    ]);
+    expect(kindsFor(kinds, null)).to.deep.equal([]);
+    expect(extensionKinds(kinds)).to.deep.equal([kinds[0]]);
+  });
+
+  it("lets the running suspension's estimate be revised", () => {
+    const dated = {
+      ...milestone(suspension),
+      actual_date: "2026-04-02T07:00:00.000Z",
+    } as MilestoneEvent;
+    expect(isEstimateRevisable(dated, "2026-04-02T07:00:00.000Z")).to.equal(
+      true,
+    );
+    expect(isEstimateRevisable(dated, "2026-03-01T08:00:00.000Z")).to.equal(
+      false,
+    );
+    expect(isEstimateRevisable(dated, null)).to.equal(false);
+    expect(
+      isEstimateRevisable(milestone(suspension), "2026-04-02T07:00:00.000Z"),
+    ).to.equal(false);
+    expect(
+      isEstimateRevisable(
+        { ...dated, event_configuration: timeLimitExtension },
+        "2026-04-02T07:00:00.000Z",
+      ),
+    ).to.equal(false);
   });
 
   it("labels the dates by kind of event", () => {
@@ -144,7 +221,7 @@ describe("event rules", () => {
   it("finds the resumption milestone type", () => {
     const resumption = config({
       id: 38,
-      event_type_id: EventType.TIME_LIMIT_RESUMPTION,
+      role: EventRole.TIME_LIMIT_RESUMPTION,
     });
     expect(findResumptionConfiguration([config(), resumption])).to.equal(
       resumption,
@@ -152,16 +229,16 @@ describe("event rules", () => {
     expect(findResumptionConfiguration([config()])).to.equal(undefined);
   });
 
-  it("defaults a new milestone's date to start_at days into the phase", () => {
+  it("defaults a new milestone's date to offset_days into the phase", () => {
     const phaseStart = "2026-03-01T00:00:00.000Z";
     expect(
       (
-        defaultAnticipatedDate(config({ start_at: 30 }), phaseStart) as Date
+        defaultAnticipatedDate(config({ offset_days: 30 }), phaseStart) as Date
       ).toISOString(),
     ).to.equal("2026-03-31T00:00:00.000Z");
     expect(defaultAnticipatedDate(config(), phaseStart)).to.equal(phaseStart);
     expect(defaultAnticipatedDate(undefined, phaseStart)).to.equal(phaseStart);
-    expect(defaultAnticipatedDate(config({ start_at: 30 }))).to.equal(
+    expect(defaultAnticipatedDate(config({ offset_days: 30 }))).to.equal(
       undefined,
     );
   });
@@ -197,12 +274,6 @@ describe("event rules", () => {
   });
 
   it("builds the extension a legislated END needs, dated with the END", () => {
-    const timeLimitExtension = config({
-      id: 7,
-      name: "s.38 Extension of Time Limit",
-      event_category_id: EventCategory.EXTENSION,
-      event_type_id: EventType.TIME_LIMIT_EXTENSION,
-    });
     const check = {
       phase_end_push_required: false,
       subsequent_event_push_required: true,
@@ -223,6 +294,7 @@ describe("event rules", () => {
         5,
         1,
         "",
+        2,
       ),
     ).to.deep.equal({
       name: "s.38 Extension of Time Limit",
@@ -232,6 +304,7 @@ describe("event rules", () => {
       number_of_days: 5,
       act_section_id: 1,
       reason: undefined,
+      interruption_kind_id: 2,
     });
   });
 

@@ -4,6 +4,7 @@ import {
   CalendarMilestone,
   CalendarSearchOptions,
   EventTemplateVisibility,
+  InterruptionKind,
   MilestoneEvent,
   MilestoneEventDateCheck,
   MilestoneEventInput,
@@ -13,6 +14,7 @@ import {
   TrackCalendarItemDto,
   TrackDateCheckDto,
   TrackEventConfigurationDto,
+  TrackInterruptionKindDto,
   TrackMilestoneEventDto,
   TrackNamedOptionDto,
 } from "./dto";
@@ -21,6 +23,7 @@ import {
   toCalendarQuery,
   toDateCheck,
   toEventConfiguration,
+  toInterruptionKind,
   toMilestoneEvent,
   toMilestoneSaveDto,
   toMilestoneWriteDto,
@@ -122,4 +125,14 @@ export const eventsApi = {
         `act-sections?ea_act_id=${eaActId}`,
       )
     ).map(toNamedOption),
+
+  /** The kinds of extension and suspension the work type's rules have. */
+  listInterruptionKinds: async (
+    workTypeId: number,
+  ): Promise<InterruptionKind[]> =>
+    (
+      await trackClient.get<TrackInterruptionKindDto[]>(
+        `interruption-kinds?work_type_id=${workTypeId}`,
+      )
+    ).map(toInterruptionKind),
 };

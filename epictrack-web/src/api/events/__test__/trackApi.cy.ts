@@ -25,6 +25,8 @@ const trackConfiguration = {
   visibility: "OPTIONAL",
   repeat_count: 0,
   is_active: true,
+  role: null,
+  offset_days: 30,
 };
 
 // Matches EventResponseSchema.
@@ -43,6 +45,7 @@ const trackEvent = {
   high_priority: true,
   act_section_id: null,
   reason: null,
+  interruption_kind_id: 2,
   decision_maker_id: 12,
   number_of_attendees: null,
   number_of_responses: null,
@@ -60,7 +63,8 @@ const configuration = {
   event_position: "INTERMEDIATE",
   visibility: "OPTIONAL",
   work_phase_id: 55,
-  start_at: 30,
+  role: null,
+  offset_days: 30,
 };
 
 const milestone = {
@@ -75,6 +79,7 @@ const milestone = {
   high_priority: true,
   act_section_id: null,
   reason: null,
+  interruption_kind_id: 2,
   decision_maker_id: 12,
   number_of_attendees: null,
   number_of_responses: null,
@@ -103,6 +108,7 @@ const WRITABLE = [
   "high_priority",
   "act_section_id",
   "reason",
+  "interruption_kind_id",
   "decision_maker_id",
   "number_of_attendees",
   "number_of_responses",
@@ -118,7 +124,11 @@ describe("Track events api", () => {
         {
           ...trackEvent,
           id: 78,
-          event_configuration: { ...trackConfiguration, start_at: null },
+          event_configuration: {
+            ...trackConfiguration,
+            role: "TIME_LIMIT_SUSPENSION",
+            offset_days: 0,
+          },
         },
       ],
     );
@@ -190,12 +200,21 @@ describe("Track events api", () => {
         is_active: true,
       },
     ]).as("actSections");
+    cy.intercept({ method: "GET", pathname: path("interruption-kinds") }, [
+      {
+        id: 3,
+        code: "PROPONENT_SUSPENSION",
+        name: "Proponent suspension",
+        role: "TIME_LIMIT_SUSPENSION",
+      },
+    ]).as("interruptionKinds");
   });
 
   it("maps milestones and their configuration", () => {
     cy.then(() => eventsApi.listForPhase(55)).then(([first, second]) => {
       expect(first).to.deep.equal(milestone);
-      expect(second.event_configuration.start_at).to.equal(undefined);
+      expect(second.event_configuration.role).to.equal("TIME_LIMIT_SUSPENSION");
+      expect(second.event_configuration.offset_days).to.equal(0);
     });
     cy.then(() => eventsApi.get(77)).should("deep.equal", milestone);
   });
@@ -348,5 +367,17 @@ describe("Track events api", () => {
     cy.wait("@actSections")
       .its("request.url")
       .should("match", /\/act-sections\?ea_act_id=3$/);
+
+    cy.then(() => eventsApi.listInterruptionKinds(6)).should("deep.equal", [
+      {
+        id: 3,
+        code: "PROPONENT_SUSPENSION",
+        name: "Proponent suspension",
+        role: "TIME_LIMIT_SUSPENSION",
+      },
+    ]);
+    cy.wait("@interruptionKinds")
+      .its("request.url")
+      .should("match", /\/interruption-kinds\?work_type_id=6$/);
   });
 });
