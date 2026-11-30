@@ -30,5 +30,7 @@ class WorkGateway:  # pylint: disable=too-few-public-methods
             work.current_work_phase_id = changes.current_phase_id
         if changes.work_completed:
             work.work_state = WorkStateEnum.COMPLETED
+        if changes.work_reopened:
+            work.work_state, work.is_completed = WorkStateEnum.IN_PROGRESS, False
         if changes.work_start is not None:
             work.start_date += timedelta(days=(changes.work_start - work.start_date.date()).days)
