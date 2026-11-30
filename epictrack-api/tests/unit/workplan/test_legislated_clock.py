@@ -22,6 +22,8 @@ from api.models.event_category import EventCategoryEnum
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.workplan.core.days import TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION
 from tests.unit.workplan.work_plan_api import boundary, events, first_work_with
+from tests.utilities.factory_scenarios import TestJwtClaims
+from tests.utilities.factory_utils import factory_auth_header
 
 pytestmark = pytest.mark.usefixtures("v2")
 
@@ -133,17 +135,23 @@ def test_a_comment_period_extension_leaves_the_end_where_it_is(client, auth_head
     assert _planned([end], session) == before
 
 
-def test_a_dated_extension_s_days_can_t_be_changed(client, auth_header, session):
-    """They're part of the record once it's dated."""
+def test_a_dated_extension_s_days_are_a_correction(client, auth_header, jwt, session):
+    """Only an extended_edit user can change them once it's dated, and the END on its deadline moves with them."""
     _, (phase, _, configuration) = first_work_with(
         client, auth_header, session, _legislated_with(_role(TIME_LIMIT_EXTENSION)))
+    end = boundary(phase, EventPositionEnum.END).id
     request = _request(configuration, boundary(phase, EventPositionEnum.START).anticipated_date + timedelta(days=2), 10)
     added = _add(client, auth_header, session, phase.id, request)
+    extended = _planned([end], session)[end]
+    editor = {**TestJwtClaims.staff_admin_role, "realm_access": {"roles": ["staff", "create", "edit", "view"]}}
 
-    refused = _save(client, auth_header, session, added.json["id"], {**request, "number_of_days": 12})
+    refused = _save(client, factory_auth_header(jwt=jwt, claims=editor), session, added.json["id"],
+                    {**request, "number_of_days": 12})
+    corrected = _save(client, auth_header, session, added.json["id"], {**request, "number_of_days": 12})
 
-    assert refused.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-    assert "extension's days" in refused.get_data(as_text=True)
+    assert refused.status_code == HTTPStatus.FORBIDDEN
+    assert corrected.status_code == HTTPStatus.OK, corrected.json
+    assert _planned([end], session)[end] == extended + timedelta(days=2)
 
 
 def test_a_suspension_and_its_resumption_move_the_plan(client, auth_header, session):

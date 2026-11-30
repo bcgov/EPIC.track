@@ -73,6 +73,18 @@ export const kindsFor = (kinds: InterruptionKind[], role?: string | null) =>
 export const extensionKinds = (kinds: InterruptionKind[]) =>
   kindsFor(kinds, EventRole.TIME_LIMIT_EXTENSION);
 
+export const PHASE_ENGINE_V2 = "v2";
+
+/** Under v2, an extended_edit user can correct a dated milestone, or delete one, and the dates re-plan. */
+export const canChangeRecord = (
+  event: MilestoneEvent | undefined,
+  phaseEngine: string | undefined,
+  extendedEditor: boolean,
+) =>
+  Boolean(event?.actual_date) &&
+  phaseEngine === PHASE_ENGINE_V2 &&
+  extendedEditor;
+
 /** The cause of an extension or suspension is needed when its actual date is entered. */
 export const requiresInterruptionKind = (
   config: Config,

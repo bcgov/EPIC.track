@@ -208,6 +208,13 @@ describe("Track events api", () => {
         role: "TIME_LIMIT_SUSPENSION",
       },
     ]).as("interruptionKinds");
+    cy.intercept(
+      { method: "GET", pathname: path("meta/info") },
+      {
+        API: "epictrack_api/1.0",
+        phase_engine: "v2",
+      },
+    ).as("metaInfo");
   });
 
   it("maps milestones and their configuration", () => {
@@ -379,5 +386,7 @@ describe("Track events api", () => {
     cy.wait("@interruptionKinds")
       .its("request.url")
       .should("match", /\/interruption-kinds\?work_type_id=6$/);
+
+    cy.then(() => eventsApi.getPhaseEngine()).should("equal", "v2");
   });
 });

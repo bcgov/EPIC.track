@@ -126,6 +126,10 @@ export const eventsApi = {
       )
     ).map(toNamedOption),
 
+  /** Which date engine the API runs: "v1" or "v2". */
+  getPhaseEngine: async (): Promise<string> =>
+    (await trackClient.get<{ phase_engine: string }>("meta/info")).phase_engine,
+
   /** The kinds of extension and suspension the work type's rules have. */
   listInterruptionKinds: async (
     workTypeId: number,

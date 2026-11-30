@@ -15,7 +15,7 @@
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from itertools import groupby
-from typing import List, NamedTuple, Optional
+from typing import List, NamedTuple, Optional, Tuple
 
 from . import template as tpl
 
@@ -103,24 +103,33 @@ def deadline(start: date, time_limit: int, day_basis: str, milestones: List[Mile
 
 
 def running_suspension(milestones: List[Milestone]) -> Optional[Milestone]:
-    """The dated suspension that no dated resumption has ended, pairing each with the next one by date.
+    """The dated suspension that no dated resumption has ended."""
+    return next((suspension for suspension, resumption in suspension_pairs(milestones) if resumption is None), None)
+
+
+def suspension_pairs(milestones: List[Milestone]) -> List[Tuple[Milestone, Optional[Milestone]]]:
+    """Each dated suspension with the next resumption by date, which ended it, or None while it runs.
 
     On a day with both, a resumption first ends the suspension already running, then a new one starts.
     """
-    running = None
+    pairs, running = [], None
     clock = sorted((m for m in milestones if m.actual_date and m.role in (TIME_LIMIT_SUSPENSION, TIME_LIMIT_RESUMPTION)),
                    key=lambda m: m.actual_date)
     for _, same_day in groupby(clock, key=lambda m: m.actual_date):
         same_day = list(same_day)
-        resumptions = sum(1 for m in same_day if m.role == TIME_LIMIT_RESUMPTION)
+        resumptions = [m for m in same_day if m.role == TIME_LIMIT_RESUMPTION]
         if running is not None and resumptions:
-            running, resumptions = None, resumptions - 1
+            pairs.append((running, resumptions.pop(0)))
+            running = None
         for milestone in same_day:
             if milestone.role == TIME_LIMIT_SUSPENSION:
                 running = milestone
         if running is not None and resumptions:
+            pairs.append((running, resumptions.pop(0)))
             running = None
-    return running
+    if running is not None:
+        pairs.append((running, None))
+    return pairs
 
 
 def _dated_days(milestones: List[Milestone], role: str) -> int:

@@ -15,7 +15,7 @@
 
 Currently this only provides API versioning information
 """
-from flask import jsonify
+from flask import current_app, jsonify
 from flask_restx import Namespace, Resource
 
 from api.utils.run_version import get_run_version
@@ -32,4 +32,4 @@ class Info(Resource):
     def get():
         """Return a JSON object with meta information about the Service."""
         version = get_run_version()
-        return jsonify(API=f'epictrack_api/{version}')
+        return jsonify(API=f'epictrack_api/{version}', phase_engine=current_app.config["PHASE_ENGINE"])

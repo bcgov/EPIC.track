@@ -16,6 +16,8 @@ import {
   initialWorkPlanContext,
 } from "components/workPlan/WorkPlanContext";
 import { COMMON_ERROR_MESSAGE } from "constants/application-constant";
+import { store } from "../../../../store";
+import { userDetails } from "services/userService/userSlice";
 
 const endpoints: Endpoint[] = [
   {
@@ -922,5 +924,101 @@ describe("EventForm", () => {
       "The milestone date is outside the phase.",
     );
     cy.contains('[role="dialog"] button', "Go Back").should("exist");
+  });
+});
+
+describe("correcting a dated milestone", () => {
+  const original = store.getState().user.userDetail;
+  const withRoles = (roles: string[]) =>
+    store.dispatch(userDetails({ ...original, roles }));
+
+  beforeEach(() => {
+    cy.stub(eventsApi, "listActSections").resolves([]);
+    cy.stub(workPhasesApi, "getInfo").resolves(undefined);
+  });
+  afterEach(() => {
+    store.dispatch(userDetails(original));
+  });
+
+  const mountDated = () =>
+    cy.mount(
+      <WorkplanContext.Provider
+        value={{
+          ...initialWorkPlanContext,
+          work: { id: 101, ea_act_id: 3 } as any,
+          selectedWorkPhase: {
+            work_phase: {
+              id: 55,
+              start_date: "2026-03-01T00:00:00.000Z",
+              legislated: false,
+              is_suspended: false,
+            },
+          } as any,
+        }}
+      >
+        <EventProvider>
+          <EventForm
+            onSave={cy.stub().as("onSave")}
+            event={existingEvent}
+            isFormFieldsLocked={true}
+          />
+        </EventProvider>
+      </WorkplanContext.Provider>,
+    );
+
+  it("lets an extended_edit user correct the recorded date under v2, with no lock dialog", () => {
+    withRoles(["extended_edit"]);
+    cy.stub(eventsApi, "getPhaseEngine").resolves("v2");
+    cy.stub(eventsApi, "checkDatePush").resolves({
+      phase_end_push_required: false,
+      subsequent_event_push_required: false,
+      days_pushed: 0,
+      extension_days_required: 0,
+    });
+    cy.stub(eventsApi, "update")
+      .as("update")
+      .resolves({ ...existingEvent } as any);
+
+    mountDated();
+    cy.get("#actual_date").should("be.disabled");
+    cy.get('[data-cy="correct-dates"]').click();
+    cy.get("#actual_date").should("be.enabled");
+    cy.get('input[placeholder="Title"]').should("be.disabled");
+    cy.get("#actual_date")
+      .parents(".MuiFormControl-root")
+      .first()
+      .find("button")
+      .click();
+    cy.contains('[role="gridcell"]', /^25$/).click();
+    cy.get("#event-form").submit();
+
+    cy.contains('[role="dialog"]', "Lock this Milestone?").should("not.exist");
+    cy.get("@update")
+      .its("firstCall.args.1.actual_date")
+      .then((actual) => {
+        expect(new Date(actual).getDate()).to.equal(25);
+      });
+  });
+
+  it("doesn't offer the correction under v1, or without extended_edit", () => {
+    const engine = cy.stub(eventsApi, "getPhaseEngine").resolves("v1");
+    withRoles(["extended_edit"]);
+    mountDated();
+    cy.get('input[placeholder="Title"]').should(
+      "have.value",
+      "Decision issued",
+    );
+    cy.get('[data-cy="correct-dates"]').should("not.exist");
+
+    cy.then(() => {
+      engine.resolves("v2");
+      withRoles([]);
+    });
+    mountDated();
+    cy.get('input[placeholder="Title"]').should(
+      "have.value",
+      "Decision issued",
+    );
+    cy.get('[data-cy="correct-dates"]').should("not.exist");
   });
 });
