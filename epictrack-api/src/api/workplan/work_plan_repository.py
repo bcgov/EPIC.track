@@ -17,16 +17,17 @@ Only this module knows how a new work's rows are laid out, so another store, suc
 Until the legacy tables go (S8), it also writes the legacy columns and copies the legacy actions, so the current
 engine can run the work if an environment switches back.
 """
+import dataclasses
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import or_
 
 from api.models import (
-    PRIMARY_CATEGORIES, ActionConfiguration, CalendarEvent, Event, EventConfiguration, OutcomeConfiguration, Work,
-    WorkCalendarEvent, WorkPhase, WorkTemplateVersion, db)
+    PRIMARY_CATEGORIES, ActionConfiguration, CalendarEvent, Event, EventConfiguration, OutcomeConfiguration,
+    OutcomeEffect, TaskEvent, TemplatePhase, Work, WorkCalendarEvent, WorkPhase, WorkTemplateVersion, db)
 from api.models.action_template import ActionTemplate
 from api.models.event_category import EventCategoryEnum
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
@@ -38,11 +39,16 @@ from api.schemas.request import ActionConfigurationBodyParameterSchema
 from api.schemas.response import ActionTemplateResponseSchema
 from api.workplan.core import template as tpl
 from api.workplan.core.change import Addition, Changeset
-from api.workplan.core.new_work import PlannedPhase
+from api.workplan.core.effects import ADD_OCCURRENCE, ADD_PHASES, PhaseToAdd, PlanEffect
+from api.workplan.core.new_work import PlannedPhase, plan_phase
 from api.workplan.core.work_plan import Key, PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan
 from api.workplan.engine import V1_DAY_BASIS
 from api.workplan.template_repository import Lineage, TemplateRepository
 from api.workplan.work_gateway import WorkGateway
+
+
+# The temporary key of the milestone a caller adds.
+NEW_MILESTONE = "new"
 
 
 class WorkPlanRepository:  # pylint: disable=too-few-public-methods
@@ -90,7 +96,7 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
                 number_of_days=event.number_of_days or 0, role=configuration.role,
                 anchor_id=_anchor(event, configuration, by_configuration),
                 anchor_point=configuration.anchor_point.value, offset_days=configuration.offset_days,
-                in_cascade=configuration.event_category_id in _PRIMARY,
+                in_cascade=configuration.event_category_id in _PRIMARY, configuration_id=configuration.id,
             )
             plan_phases[configuration.work_phase_id].milestone_ids.append(event.id)
         calendar = [
@@ -109,22 +115,63 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
         )
 
     @staticmethod
-    def addition(configuration: EventConfiguration, name: str, anticipated: date, actual: Optional[date],
-                 number_of_days: int) -> Addition:
+    def addition(  # pylint: disable=too-many-arguments
+            configuration: EventConfiguration, name: str, anticipated: date, actual: Optional[date],
+            number_of_days: int, key: Key = NEW_MILESTONE, children: bool = True) -> Addition:
         """The milestone being added from this configuration, with every child configuration dated from it."""
         milestone = PlanMilestone(
-            id=NEW_MILESTONE, phase_id=configuration.work_phase_id, position=configuration.event_position.value,
+            id=key, phase_id=configuration.work_phase_id, position=configuration.event_position.value,
             anticipated=anticipated, name=name, actual=actual, number_of_days=number_of_days, role=configuration.role,
             in_cascade=configuration.event_category_id in _PRIMARY, configuration_id=configuration.id,
         )
         addition = Addition(milestone)
-        _add_children(addition, configuration, NEW_MILESTONE, anticipated)
+        if children:
+            _add_children(addition, configuration, key, anticipated)
         return addition
+
+    @staticmethod
+    def outcome_effects(configuration_id: int, outcome_id: Optional[int]) -> Tuple[List[PlanEffect], List[OutcomeEffect]]:
+        """The chosen outcome's effects, or the milestone's first outcome's: as the planner takes them, and every row.
+
+        An effect whose target is in a phase the same outcome adds has no row to target yet, so it's left for
+        `deferred_effects` once that phase is written.
+        """
+        if outcome_id is None:
+            outcome = OutcomeConfiguration.query.filter_by(
+                event_configuration_id=configuration_id, is_active=True, is_deleted=False,
+            ).order_by(OutcomeConfiguration.sort_order, OutcomeConfiguration.id).first()
+            outcome_id = outcome.id if outcome else None
+        rows = OutcomeEffect.query.filter_by(
+            outcome_configuration_id=outcome_id, is_active=True, is_deleted=False,
+        ).order_by(OutcomeEffect.sort_order, OutcomeEffect.id).all() if outcome_id else []
+        effects = [
+            _plan_effect(row, row.target_event_configuration_id, number)
+            for number, row in enumerate(rows, start=1) if not _deferred(row)
+        ]
+        return effects, rows
+
+    @staticmethod
+    def deferred_effects(work_id: int, rows: List[OutcomeEffect]) -> List[PlanEffect]:
+        """The effects that target a milestone in a phase the outcome added, now that its rows exist."""
+        effects = []
+        for number, row in enumerate(rows, start=1):
+            if not _deferred(row):
+                continue
+            target = EventConfiguration.query.join(WorkPhase).filter(
+                WorkPhase.work_id == work_id, EventConfiguration.template_event_id == row.target_template_event_id,
+                EventConfiguration.is_active.is_(True),
+            ).order_by(EventConfiguration.id.desc()).first()
+            if target is not None:
+                effects.append(_plan_effect(row, target.id, number))
+        return effects
 
     @staticmethod
     def save(work_id: int, changes: Changeset, created: Optional[Dict[Key, int]] = None) -> None:
         """Write what a change set, moved or added; `created` maps added milestones the caller made to their ids."""
-        _create_added(work_id, changes, dict(created or {}))
+        added_phases = _add_phases(work_id, changes)
+        if changes.current_phase_id in added_phases:
+            changes.current_phase_id = added_phases[changes.current_phase_id]
+        configurations = _create_added(work_id, changes, dict(created or {}))
         events = {event.id: event for event in Event.query.filter(Event.id.in_(list(changes.milestones)))}
         for event_id, change in changes.milestones.items():
             event = events[event_id]
@@ -143,6 +190,8 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
                 phase.end_date = _on(change["end"], phase.end_date)
             if "completed" in change:
                 phase.is_completed = change["completed"]
+            if "day_basis" in change:
+                phase.day_basis = DayBasis(change["day_basis"])
             if "suspended_since" in change:
                 since = change["suspended_since"]
                 phase.is_suspended = since is not None
@@ -151,6 +200,8 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
         for entry in CalendarEvent.query.filter(CalendarEvent.id.in_(list(changes.calendar))):
             entry.anticipated_date = _on(changes.calendar[entry.id], entry.anticipated_date)
         _delete(changes)
+        _skip(changes)
+        _reshape(changes, configurations)
         WorkGateway.apply(work_id, changes)
 
 
@@ -269,7 +320,6 @@ def _legacy_start_at(event: tpl.Event) -> str:
     return str(event.offset_days)
 
 
-NEW_MILESTONE = "new"
 _PRIMARY = {category.value for category in PRIMARY_CATEGORIES}
 
 
@@ -294,11 +344,25 @@ def _add_children(addition: Addition, configuration: EventConfiguration, key: Ke
         _add_children(addition, child, child_key, day)
 
 
-def _create_added(work_id: int, changes: Changeset, ids: Dict[Key, int]):
+def _create_added(work_id: int, changes: Changeset, ids: Dict[Key, int]) -> Dict[Key, int]:
+    """Create the added milestones, and return the configurations made for occurrences, by key."""
+    configurations = {}
     # Children come after their source, so it exists by then.
     for key, milestone in changes.added.items():
         if key in ids:
             db.session.get(Event, ids[key]).number_of_days = milestone.number_of_days
+            continue
+        if key in changes.occurrences:
+            configuration = _occurrence(changes.occurrences[key])
+            configurations[key] = configuration.id
+            work = db.session.get(Work, work_id)
+            event = Event(
+                name=configuration.name, anticipated_date=_on(milestone.anticipated, work.start_date),
+                number_of_days=milestone.number_of_days, event_configuration_id=configuration.id, work_id=work_id,
+            )
+            db.session.add(event)
+            db.session.flush()
+            ids[key] = event.id
             continue
         source = db.session.get(Event, ids[milestone.anchor_id])
         event = Event(
@@ -313,6 +377,98 @@ def _create_added(work_id: int, changes: Changeset, ids: Dict[Key, int]):
         source = db.session.get(Event, ids[entry.anchor_id])
         configuration = db.session.get(EventConfiguration, entry.configuration_id)
         _add_calendar_entry(configuration, _on(entry.anticipated, _when(source)), source.id)
+    return configurations
+
+
+def _deferred(row: OutcomeEffect) -> bool:
+    return row.target_event_configuration_id is None and row.target_template_event_id is not None
+
+
+def _plan_effect(row: OutcomeEffect, target_configuration_id: Optional[int], number: int) -> PlanEffect:
+    effect = PlanEffect(row.kind, dict(row.params or {}), target_phase_id=row.target_work_phase_id,
+                        target_configuration_id=target_configuration_id)
+    if row.kind == ADD_PHASES and row.target_template_phase_id:
+        phase = db.session.get(TemplatePhase, row.target_template_phase_id)
+        effect.phase_to_add = PhaseToAdd(phase.id, phase.name, phase.time_limit_kind.value, phase.number_of_days)
+    if row.kind == ADD_OCCURRENCE and target_configuration_id:
+        # As v1 copies only the configuration, an occurrence has no children; the planner dates it.
+        target = db.session.get(EventConfiguration, target_configuration_id)
+        effect.occurrence = WorkPlanRepository.addition(
+            target, effect.params.get("name") or target.name, date.min, None, target.number_of_days or 0,
+            key=f"occurrence:{number}", children=False)
+    return effect
+
+
+def _add_phases(work_id: int, changes: Changeset) -> Dict[Key, int]:
+    """Write the phases an outcome adds, from the work's template version, and return their ids by key."""
+    if not changes.added_phases:
+        return {}
+    work = db.session.get(Work, work_id)
+    record = db.session.get(WorkTemplateVersion, work.template_version_id)
+    version, lineage = TemplateRepository.load(record), TemplateRepository.lineage(record)
+    by_template_phase = {lineage.phases[phase.phase_code_id]: phase for phase in version.phases}
+    writer, ids = _Writer(work, lineage, version), {}
+    for spec in changes.added_phases:
+        after = db.session.get(WorkPhase, ids.get(spec["after"], spec["after"]))
+        for later in WorkPhase.query.filter(WorkPhase.work_id == work_id, WorkPhase.sort_order > after.sort_order):
+            later.sort_order += 1
+        phase = dataclasses.replace(
+            by_template_phase[spec["template_phase_id"]], name=spec["name"], time_limit_kind=spec["time_limit_kind"],
+            day_basis=spec["day_basis"], visibility=tpl.REGULAR)
+        start, end = ((spec[name] - work.start_date.date()).days for name in ("start", "end"))
+        ids[spec["key"]] = writer.phase(phase, plan_phase(phase, start, end), after.sort_order + 1).id
+    return ids
+
+
+def _occurrence(spec: dict) -> EventConfiguration:
+    """Another occurrence of a milestone's configuration, with its outcomes and their legacy actions."""
+    original = db.session.get(EventConfiguration, spec["configuration_id"])
+    repeat_count = max(c.repeat_count or 1 for c in EventConfiguration.query.filter_by(
+        work_phase_id=original.work_phase_id, name=original.name))
+    fields = {
+        name: value for name, value in original.as_dict(recursive=False).items()
+        if name not in ("id", "created_at", "updated_at", "created_by", "updated_by")
+    }
+    configuration = EventConfiguration(**{
+        **fields, "repeat_count": repeat_count + 1, "name": spec["name"] or original.name,
+        "visibility": EventTemplateVisibilityEnum(spec["visibility"]),
+    })
+    db.session.add(configuration)
+    db.session.flush()
+    for outcome in OutcomeConfiguration.query.filter_by(event_configuration_id=original.id, is_active=True):
+        copy = OutcomeConfiguration(
+            event_configuration_id=configuration.id, name=outcome.name, sort_order=outcome.sort_order,
+            template_outcome_id=outcome.template_outcome_id, outcome_template_id=outcome.outcome_template_id,
+        )
+        db.session.add(copy)
+        db.session.flush()
+        for action in ActionConfiguration.query.filter_by(outcome_configuration_id=outcome.id, is_active=True):
+            db.session.add(ActionConfiguration(
+                outcome_configuration_id=copy.id, action_id=action.action_id, sort_order=action.sort_order,
+                additional_params=action.additional_params, action_template_id=action.action_template_id))
+    return configuration
+
+
+def _skip(changes: Changeset):
+    skipped, calendar, phases = list(changes.skipped), list(changes.skipped_calendar), list(changes.skipped_phases)
+    for row in [*Event.query.filter(Event.id.in_(skipped)),
+                *WorkCalendarEvent.query.filter(WorkCalendarEvent.calendar_event_id.in_(calendar)),
+                *CalendarEvent.query.filter(CalendarEvent.id.in_(calendar)),
+                *WorkPhase.query.filter(WorkPhase.id.in_(phases)),
+                *TaskEvent.query.filter(TaskEvent.work_phase_id.in_(phases))]:
+        row.is_active = False
+
+
+def _reshape(changes: Changeset, occurrences: Dict[Key, int]):
+    positions = {occurrences.get(key, key): position for key, position in changes.positions.items()}
+    anchors = {occurrences.get(key, key): anchor for key, anchor in changes.anchors.items()}
+    for configuration in EventConfiguration.query.filter(EventConfiguration.id.in_(list(positions))):
+        configuration.event_position = EventPositionEnum(positions[configuration.id])
+    for configuration in EventConfiguration.query.filter(EventConfiguration.id.in_(list(anchors))):
+        anchor_id, offset = anchors[configuration.id]
+        configuration.anchor_configuration_id = configuration.parent_id = anchor_id
+        configuration.anchor_point, configuration.offset_days = AnchorPoint.START, offset
+        configuration.start_at = str(offset)
 
 
 def _anchor(event: Event, configuration: EventConfiguration, by_configuration: Dict[int, int]) -> Optional[int]:

@@ -15,6 +15,7 @@
 import copy
 import functools
 import re
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 from flask import current_app
@@ -35,6 +36,7 @@ from api.models import (
     EventConfiguration,
     EventTypeEnum,
     OutcomeConfiguration,
+    OutcomeEffect,
     Work,
     WorkCalendarEvent,
     WorkPhase,
@@ -49,15 +51,18 @@ from api.models.project import Project
 from api.models.work_type import WorkType
 from api.schemas.response import EventResponseSchema
 from api.services.interruption_kind import InterruptionKindService
+from api.services.outcome_effect import OutcomeEffectService
 from api.services.outcome_configuration import OutcomeConfigurationService
 from api.services.phase_overage_responsibility_service import PhaseOverageResponsibilityService
 from api.services.work_phase import WorkPhaseService
 from api.utils import demi_marks, util
 from api.utils.constants import CANADA_TIMEZONE
 from api.workplan.core.change import ChangeRefusedError, ChangeRequest, Changeset, plan_change
+from api.workplan.core.effects import PlanEffect
+from api.workplan.rules import get_rule_set
 from api.workplan.core.work_plan import WorkPlan
 from api.workplan.engine import runs_v2
-from api.workplan.work_backfill import backfill_work
+from api.workplan.work_backfill import backfill_work, backfill_work_effects
 from api.workplan.work_plan_repository import NEW_MILESTONE, WorkPlanRepository
 from api.application_constants import MIN_WORK_START_DATE
 
@@ -66,6 +71,24 @@ from ..utils.roles import Role as KeycloakRole
 from . import authorisation
 from .event_configuration import EventConfigurationService
 from .common_service import find_event_date, event_compare_func
+
+
+@contextmanager
+def _all_or_nothing():
+    """A refusal after the save has started rolls back everything it wrote."""
+    savepoint = db.session.begin_nested()
+    try:
+        yield
+    except UnprocessableEntityError:
+        savepoint.rollback()
+        raise
+
+
+def _day_basis(work_id: int):
+    """The rule set's day basis for a phase an outcome adds to this work."""
+    work = db.session.get(Work, work_id)
+    return get_rule_set(db.session.get(WorkType, work.work_type_id).rule_set).default_day_basis
+
 
 # The milestone roles that take an interruption kind, and what the user calls them.
 _INTERRUPTIONS = {"TIME_LIMIT_EXTENSION": "extension", "TIME_LIMIT_SUSPENSION": "suspension"}
@@ -253,20 +276,22 @@ class EventService:
     @classmethod
     def _update_event_from_plan(cls, event: Event, data: dict, push_events: bool, commit: bool) -> Event:
         """Save a milestone's dates through the v2 planner, with everything they move."""
-        had_actual = event.actual_date is not None
+        dating = event.actual_date is None and data.get("actual_date") is not None
         if cls._is_correction(event, data):
             authorisation.check_auth(one_of_roles=(KeycloakRole.EXTENDED_EDIT.value,), work_id=event.work_id)
-        changes = None if current_app.config["SKIP_EVENT_LOGIC"] else cls._plan_change(event, data, push_events)
+        effects, rows = WorkPlanRepository.outcome_effects(
+            event.event_configuration_id, data.get("outcome_id")) if dating else ([], [])
+        changes = None if current_app.config["SKIP_EVENT_LOGIC"] else cls._plan_change(
+            event, data, push_events, effects)
         cls._check_phases_can_close(event.work_id, changes)
         overages = cls._overages(event.work_id, changes.recounted if changes else set())
-        savepoint = db.session.begin_nested()
-        event = event.update(data, commit=False)
-        if changes is not None:
-            WorkPlanRepository.save(event.work_id, changes)
-        cls._check_recounted(event.work_id, overages, savepoint)
-        if event.actual_date and not had_actual:
-            cls._process_actions(event, data.get("outcome_id", None))
-            cls._post_process_actions(event, event.work_id)
+        with _all_or_nothing():
+            event = event.update(data, commit=False)
+            if changes is not None:
+                WorkPlanRepository.save(event.work_id, changes)
+            cls._check_recounted(event.work_id, overages)
+            if dating:
+                cls._finish_outcome(event, effects, rows, changes)
         if commit:
             db.session.commit()
         return event
@@ -277,17 +302,19 @@ class EventService:
         configuration = cls._addable_configuration(data.get("event_configuration_id"), work_phase)
         cls._check_interruption_kind(configuration, data)
         changes = None
+        effects, rows = WorkPlanRepository.outcome_effects(
+            configuration.id, data.get("outcome_id")) if data.get("actual_date") else ([], [])
         if not current_app.config["SKIP_EVENT_LOGIC"]:
-            changes = cls._plan_addition(configuration, data, push_events)
+            changes = cls._plan_addition(configuration, data, push_events, effects)
             cls._check_phases_can_close(work_phase.work_id, changes)
         data["work_id"] = work_phase.work_id
-        event = Event(**data)
-        event.flush()
-        if changes is not None:
-            WorkPlanRepository.save(work_phase.work_id, changes, created={NEW_MILESTONE: event.id})
-        if event.actual_date:
-            cls._process_actions(event, data.get("outcome_id", None))
-            cls._post_process_actions(event, event.work_id)
+        with _all_or_nothing():
+            event = Event(**data)
+            event.flush()
+            if changes is not None:
+                WorkPlanRepository.save(work_phase.work_id, changes, created={NEW_MILESTONE: event.id})
+            if event.actual_date:
+                cls._finish_outcome(event, effects, rows, changes)
         if commit:
             db.session.commit()
         return event
@@ -341,7 +368,40 @@ class EventService:
             )
 
     @classmethod
-    def _plan_change(cls, event: Event, data: dict, push_events: bool) -> Changeset:
+    def _finish_outcome(cls, event: Event, effects: List[PlanEffect], rows: List[OutcomeEffect],
+                        changes: Optional[Changeset]) -> None:
+        """After the plan is saved: effects aimed at a phase the outcome added, then the work's own fields."""
+        if changes is None and effects:
+            # With the date logic off, the outcome's effects get a pass of their own over the dates as saved.
+            changes = cls._effects_pass(event, effects)
+        if changes is not None:
+            deferred = WorkPlanRepository.deferred_effects(event.work_id, rows)
+            if deferred:
+                cls._effects_pass(event, deferred)
+            if changes.added_phases or changes.occurrences:
+                # Their effects come from the legacy actions copied with them, as for a new work.
+                backfill_work_effects(event.work_id)
+        OutcomeEffectService.apply_work_fields(event, rows)
+        event.effects_applied_at = datetime.now(pytz.utc)
+
+    @classmethod
+    def _effects_pass(cls, event: Event, effects: List[PlanEffect]) -> Optional[Changeset]:
+        """Plan and save the effects on their own, the milestone's dates as they are; None if it's outside the plan."""
+        plan = WorkPlanRepository.load(event.work_id)
+        if event.id not in plan.milestones:
+            return None
+        milestone = plan.milestones[event.id]
+        changes = cls._planned(plan, ChangeRequest(
+            milestone_id=event.id, anticipated=milestone.anticipated, actual=milestone.actual,
+            number_of_days=milestone.number_of_days, push=False, effects=effects,
+            day_basis=_day_basis(event.work_id)))
+        cls._check_phases_can_close(event.work_id, changes)
+        WorkPlanRepository.save(event.work_id, changes)
+        return changes
+
+    @classmethod
+    def _plan_change(cls, event: Event, data: dict, push_events: bool,
+                     effects: Optional[List[PlanEffect]] = None) -> Changeset:
         """Plan the change, or None for a milestone outside the work's sequence, which moves nothing else."""
         plan = WorkPlanRepository.load(event.work_id)
         if event.id not in plan.milestones:
@@ -351,7 +411,8 @@ class EventService:
         request = ChangeRequest(
             milestone_id=event.id, anticipated=anticipated.date(), actual=actual.date() if actual else None,
             number_of_days=data.get("number_of_days", event.number_of_days) or 0, push=bool(push_events),
-            correcting=cls._is_correction(event, data),
+            correcting=cls._is_correction(event, data), effects=effects or [],
+            day_basis=_day_basis(event.work_id) if effects else None,
         )
         return cls._planned(plan, request)
 
@@ -382,24 +443,21 @@ class EventService:
         return overages
 
     @classmethod
-    def _check_recounted(cls, work_id: int, before: Dict[int, int], savepoint) -> None:
+    def _check_recounted(cls, work_id: int, before: Dict[int, int]) -> None:
         """A correction can't leave a completed phase further over its time than the overage rules allow."""
         if not before:
             return
         db.session.flush()
         work_events = cls.find_events(work_id, None, PRIMARY_CATEGORIES)
-        try:
-            for phase_id, days in cls._overages(work_id, before).items():
-                if days > max(before[phase_id], 0):
-                    events = [e for e in work_events if e.event_configuration.work_phase_id == phase_id]
-                    end = next(e for e in events if e.event_position == EventPositionEnum.END.value)
-                    cls._check_phase_can_close(WorkPhase.find_by_id(phase_id), events, end.actual_date)
-        except UnprocessableEntityError:
-            savepoint.rollback()
-            raise
+        for phase_id, days in cls._overages(work_id, before).items():
+            if days > max(before[phase_id], 0):
+                events = [e for e in work_events if e.event_configuration.work_phase_id == phase_id]
+                end = next(e for e in events if e.event_position == EventPositionEnum.END.value)
+                cls._check_phase_can_close(WorkPhase.find_by_id(phase_id), events, end.actual_date)
 
     @classmethod
-    def _plan_addition(cls, configuration: EventConfiguration, data: dict, push_events: bool) -> Changeset:
+    def _plan_addition(cls, configuration: EventConfiguration, data: dict, push_events: bool,
+                       effects: Optional[List[PlanEffect]] = None) -> Changeset:
         """Plan adding a milestone from this configuration."""
         plan = WorkPlanRepository.load(configuration.work_phase.work_id)
         if all(phase.id != configuration.work_phase_id for phase in plan.phases):
@@ -415,6 +473,7 @@ class EventService:
         request = ChangeRequest(
             milestone_id=addition.milestone.id, anticipated=addition.milestone.anticipated, actual=actual,
             number_of_days=addition.milestone.number_of_days, push=bool(push_events), adding=addition,
+            effects=effects or [], day_basis=_day_basis(plan.work_id) if effects else None,
         )
         return cls._planned(plan, request)
 
@@ -1627,9 +1686,9 @@ class EventService:
         )
         changes = cls._planned(plan, request)
         overages = cls._overages(event.work_id, changes.recounted)
-        savepoint = db.session.begin_nested()
-        WorkPlanRepository.save(event.work_id, changes)
-        cls._check_recounted(event.work_id, overages, savepoint)
+        with _all_or_nothing():
+            WorkPlanRepository.save(event.work_id, changes)
+            cls._check_recounted(event.work_id, overages)
         db.session.commit()
         return "Deleted successfully"
 
