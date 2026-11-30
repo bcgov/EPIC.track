@@ -43,7 +43,8 @@ auth:
 python:
   pythonBuffered: 1
   connectTimeout: 60
-# The date engine: v1 (current) or v2 (template versions). v2 is switched on per environment.
+# The date engine: v1 (current) or v2 (template versions). v2 is switched on per environment,
+# following epictrack-api/docs/switching-to-v2.md.
 phaseEngine: v1
 
 demi:

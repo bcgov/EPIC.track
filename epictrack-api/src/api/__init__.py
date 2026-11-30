@@ -52,10 +52,12 @@ def create_app(run_mode=None):
     app.json_provider_class = CustomJSONEncoder
 
     db.init_app(app)
+    # pylint: disable=import-outside-toplevel
+    from api.workplan.commands import register_commands
+    register_commands(app)
 
     if run_mode != 'migration':
         AppCache.configure_cache(run_mode, app)
-        # pylint: disable=import-outside-toplevel
         from api.resources import API_BLUEPRINT, OPS_BLUEPRINT
         from api.services.demi_push import log_missing_key, start_push
 
