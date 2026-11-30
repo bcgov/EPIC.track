@@ -20,7 +20,7 @@ engine can run the work if an environment switches back.
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from api.models import (
     PRIMARY_CATEGORIES, ActionConfiguration, CalendarEvent, Event, EventConfiguration, OutcomeConfiguration, Work,
@@ -35,9 +35,9 @@ from api.models.template_phase import DayBasis, TimeLimitKind
 from api.schemas.request import ActionConfigurationBodyParameterSchema
 from api.schemas.response import ActionTemplateResponseSchema
 from api.workplan.core import template as tpl
-from api.workplan.core.change import Changeset
+from api.workplan.core.change import Addition, Changeset
 from api.workplan.core.new_work import PlannedPhase
-from api.workplan.core.work_plan import PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan
+from api.workplan.core.work_plan import Key, PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan
 from api.workplan.engine import V1_DAY_BASIS
 from api.workplan.template_repository import Lineage, TemplateRepository
 from api.workplan.work_gateway import WorkGateway
@@ -74,7 +74,6 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
             Event.work_id == work_id, Event.is_active.is_(True), Event.is_deleted.is_(False),
             EventConfiguration.is_active.is_(True), EventConfiguration.work_phase_id.in_(list(plan_phases)),
         ).order_by(Event.id).all()
-        primary = {category.value for category in PRIMARY_CATEGORIES}
         by_configuration = {}
         for event in events:
             by_configuration.setdefault(event.event_configuration_id, event.id)
@@ -88,7 +87,7 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
                 number_of_days=event.number_of_days or 0, role=configuration.role,
                 anchor_id=by_configuration.get(configuration.anchor_configuration_id),
                 anchor_point=configuration.anchor_point.value, offset_days=configuration.offset_days,
-                in_cascade=configuration.event_category_id in primary,
+                in_cascade=configuration.event_category_id in _PRIMARY,
             )
             plan_phases[configuration.work_phase_id].milestone_ids.append(event.id)
         calendar = [
@@ -107,8 +106,22 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
         )
 
     @staticmethod
-    def save(work_id: int, changes: Changeset) -> None:
-        """Write what a change set or moved, keeping each stored time of day."""
+    def addition(configuration: EventConfiguration, name: str, anticipated: date, actual: Optional[date],
+                 number_of_days: int) -> Addition:
+        """The milestone being added from this configuration, with every child configuration dated from it."""
+        milestone = PlanMilestone(
+            id=NEW_MILESTONE, phase_id=configuration.work_phase_id, position=configuration.event_position.value,
+            anticipated=anticipated, name=name, actual=actual, number_of_days=number_of_days, role=configuration.role,
+            in_cascade=configuration.event_category_id in _PRIMARY, configuration_id=configuration.id,
+        )
+        addition = Addition(milestone)
+        _add_children(addition, configuration, NEW_MILESTONE, anticipated)
+        return addition
+
+    @staticmethod
+    def save(work_id: int, changes: Changeset, created: Optional[Dict[Key, int]] = None) -> None:
+        """Write what a change set, moved or added; `created` maps added milestones the caller made to their ids."""
+        _create_added(work_id, changes, dict(created or {}))
         events = {event.id: event for event in Event.query.filter(Event.id.in_(list(changes.milestones)))}
         for event_id, change in changes.milestones.items():
             event = events[event_id]
@@ -204,13 +217,7 @@ class _Writer:  # pylint: disable=too-few-public-methods
             event, configuration = events_by_key[milestone.key], configurations[milestone.key]
             source = created[milestone.source_key].id if milestone.source_key else None
             if source and event.event_category_id == EventCategoryEnum.CALENDAR.value:
-                calendar_event = CalendarEvent(
-                    name=event.name, anticipated_date=self._date(milestone.day), number_of_days=event.number_of_days)
-                db.session.add(calendar_event)
-                db.session.flush()
-                db.session.add(WorkCalendarEvent(
-                    calendar_event_id=calendar_event.id, source_event_id=source,
-                    event_configuration_id=configuration.id))
+                _add_calendar_entry(configuration, self._date(milestone.day), source)
                 continue
             created[milestone.key] = Event(
                 name=event.name, anticipated_date=self._date(milestone.day), number_of_days=event.number_of_days,
@@ -249,6 +256,64 @@ def _legacy_start_at(event: tpl.Event) -> str:
     if event.anchor_point == tpl.END:
         return f"number_of_days{event.offset_days:+d}"
     return str(event.offset_days)
+
+
+NEW_MILESTONE = "new"
+_PRIMARY = {category.value for category in PRIMARY_CATEGORIES}
+
+
+def _add_children(addition: Addition, configuration: EventConfiguration, key: Key, day: date):
+    children = EventConfiguration.query.filter_by(
+        anchor_configuration_id=configuration.id, is_active=True, is_deleted=False,
+    ).order_by(EventConfiguration.sort_order, EventConfiguration.id)
+    for child in children:
+        child_key = f"{key}:{child.id}"
+        if child.event_category_id == EventCategoryEnum.CALENDAR.value:
+            addition.calendar.append(PlanCalendarEntry(
+                id=child_key, anchor_id=key, anchor_point=child.anchor_point.value, offset_days=child.offset_days,
+                anticipated=day, configuration_id=child.id,
+            ))
+            continue
+        addition.children.append(PlanMilestone(
+            id=child_key, phase_id=child.work_phase_id, position=child.event_position.value, anticipated=day,
+            name=child.name, number_of_days=child.number_of_days or 0, role=child.role, anchor_id=key,
+            anchor_point=child.anchor_point.value, offset_days=child.offset_days,
+            in_cascade=child.event_category_id in _PRIMARY, configuration_id=child.id,
+        ))
+        _add_children(addition, child, child_key, day)
+
+
+def _create_added(work_id: int, changes: Changeset, ids: Dict[Key, int]):
+    # Children come after their source, so it exists by then.
+    for key, milestone in changes.added.items():
+        if key in ids:
+            continue
+        source = db.session.get(Event, ids[milestone.anchor_id])
+        event = Event(
+            name=milestone.name, anticipated_date=_on(milestone.anticipated, _when(source)),
+            number_of_days=milestone.number_of_days, event_configuration_id=milestone.configuration_id,
+            source_event_id=source.id, work_id=work_id,
+        )
+        db.session.add(event)
+        db.session.flush()
+        ids[key] = event.id
+    for entry in changes.added_calendar.values():
+        source = db.session.get(Event, ids[entry.anchor_id])
+        configuration = db.session.get(EventConfiguration, entry.configuration_id)
+        _add_calendar_entry(configuration, _on(entry.anticipated, _when(source)), source.id)
+
+
+def _add_calendar_entry(configuration: EventConfiguration, when: datetime, source_event_id: int):
+    calendar_event = CalendarEvent(
+        name=configuration.name, anticipated_date=when, number_of_days=configuration.number_of_days)
+    db.session.add(calendar_event)
+    db.session.flush()
+    db.session.add(WorkCalendarEvent(
+        calendar_event_id=calendar_event.id, source_event_id=source_event_id, event_configuration_id=configuration.id))
+
+
+def _when(event: Event) -> datetime:
+    return event.anticipated_date or event.actual_date
 
 
 def _on(day: date, like: datetime) -> datetime:

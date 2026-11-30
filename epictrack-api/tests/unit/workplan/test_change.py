@@ -17,7 +17,7 @@ from datetime import date, timedelta
 import pytest
 
 from api.workplan.core import template as tpl
-from api.workplan.core.change import ChangeRefusedError, ChangeRequest, plan_change
+from api.workplan.core.change import Addition, ChangeRefusedError, ChangeRequest, plan_change
 from api.workplan.core.work_plan import PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan
 
 DAY_0 = date(2026, 1, 1)
@@ -290,3 +290,40 @@ def test_an_end_on_the_same_day_is_still_later():
     plan.milestones[32].anticipated = _day(60)
 
     assert _planned(_change(plan, 32, day=62, push=True))[33] == 62
+
+
+def _add(plan, day, actual=None, days=0, push=False, today=LATER):
+    """Add milestone "new" to phase 1, with an END-anchored child and a calendar entry the day before it."""
+    milestone = _milestone("new", 1, tpl.INTERMEDIATE, day, number_of_days=days, configuration_id=81,
+                           actual=_day(actual) if actual is not None else None)
+    child = PlanMilestone(id="new:82", phase_id=1, position=tpl.INTERMEDIATE, anticipated=_day(day), anchor_id="new",
+                          anchor_point=tpl.END, offset_days=1, configuration_id=82)
+    entry = PlanCalendarEntry("new:83", "new", tpl.START, -1, _day(day), configuration_id=83)
+    request = ChangeRequest("new", milestone.anticipated, milestone.actual, days, push,
+                            adding=Addition(milestone, [child], [entry]))
+    return plan_change(plan, request, today)
+
+
+def test_an_added_milestone_dates_its_children_and_moves_nothing_else():
+    """Its children are dated from it, from its end when anchored there, and a push has nothing to move."""
+    changes = _add(_work(), 5, days=2, push=True)
+
+    assert {key: (m.anticipated - DAY_0).days for key, m in changes.added.items()} == {"new": 5, "new:82": 8}
+    assert {key: (e.anticipated - DAY_0).days for key, e in changes.added_calendar.items()} == {"new:83": 4}
+    assert (changes.milestones, changes.days_moved, changes.asks_to_push) == ({}, 0, False)
+
+
+def test_a_push_of_no_days_leaves_the_later_phases_alone():
+    """Nothing moves, so a later legislated END already past its deadline isn't reported as this change's doing."""
+    plan = _work()
+    plan.milestones[23].anticipated = _day(45)
+
+    assert _add(plan, 5, push=True).past_deadline is False
+
+
+def test_an_added_milestone_keeps_to_the_date_rules():
+    """It can't be dated outside its phase, or done in the future."""
+    with pytest.raises(ChangeRefusedError, match="outside its phase"):
+        _add(_work(), 12)
+    with pytest.raises(ChangeRefusedError, match="future"):
+        _add(_work(), 5, actual=5, today=_day(4))
