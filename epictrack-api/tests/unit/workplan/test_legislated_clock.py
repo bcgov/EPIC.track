@@ -17,7 +17,7 @@ from http import HTTPStatus
 
 import pytest
 
-from api.models import PRIMARY_CATEGORIES, Event, EventConfiguration, WorkPhase
+from api.models import PRIMARY_CATEGORIES, Event, EventConfiguration, InterruptionKind, WorkPhase
 from api.models.event_category import EventCategoryEnum
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.workplan.core.days import TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION
@@ -53,10 +53,15 @@ def _role(role):
 
 
 def _request(configuration, day, days=0, dated=True):
-    return {
+    """The milestone's fields, with the first kind for its role when dating an extension or suspension needs one."""
+    request = {
         "name": configuration.name, "event_configuration_id": configuration.id, "anticipated_date": day.isoformat(),
         "number_of_days": days, **({"actual_date": day.isoformat()} if dated else {}),
     }
+    if dated and configuration.role in (TIME_LIMIT_EXTENSION, TIME_LIMIT_SUSPENSION):
+        kind = InterruptionKind.query.filter_by(role=configuration.role).order_by(InterruptionKind.sort_order).first()
+        request["interruption_kind_id"] = kind.id
+    return request
 
 
 def _add(client, auth_header, session, phase_id, request, push=False):
