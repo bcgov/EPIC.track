@@ -34,7 +34,7 @@ from api.models.phase_code import PhaseCode as Phase
 from api.models.work_type import WorkType, WorkTypeEnum
 from api.models.project import Project
 from api.workplan.core.days import Milestone, PhaseDays, PhaseFacts, phase_days
-from api.workplan.engine import V1_DAY_BASIS
+from api.workplan.engine import count_basis
 
 from .common_service import event_compare_func
 from sqlalchemy import func, and_
@@ -312,7 +312,7 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
         )
         facts = PhaseFacts(
             start=start, end=end, time_limit=work_phase.number_of_days, planned_days=planned_days,
-            day_basis=V1_DAY_BASIS, is_current=is_current,
+            day_basis=count_basis(work_phase.day_basis.value), is_current=is_current,
             suspended_since=work_phase.suspended_date.date() if work_phase.is_suspended else None,
             milestones=[
                 Milestone(e.event_configuration.role, e.actual_date.date() if e.actual_date else None, e.number_of_days)

@@ -42,7 +42,7 @@ from api.workplan.core.change import Addition, Changeset
 from api.workplan.core.effects import ADD_OCCURRENCE, ADD_PHASES, PhaseToAdd, PlanEffect
 from api.workplan.core.new_work import PlannedPhase, plan_phase
 from api.workplan.core.work_plan import Key, PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan
-from api.workplan.engine import V1_DAY_BASIS
+from api.workplan.engine import count_basis
 from api.workplan.template_repository import Lineage, TemplateRepository
 from api.workplan.work_gateway import WorkGateway
 
@@ -74,7 +74,8 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
             phase.id: PlanPhase(
                 id=phase.id, time_limit=phase.number_of_days or 0, day_basis=phase.day_basis.value,
                 legislated=bool(phase.legislated), completed=bool(phase.is_completed),
-                start=phase.start_date.date(), end=phase.end_date.date(), count_basis=V1_DAY_BASIS,
+                start=phase.start_date.date(), end=phase.end_date.date(),
+                count_basis=count_basis(phase.day_basis.value),
                 suspended_since=phase.suspended_date.date() if phase.is_suspended and phase.suspended_date else None,
             )
             for phase in phases

@@ -183,7 +183,7 @@ class OutcomeEffects:  # pylint: disable=too-many-instance-attributes,too-few-pu
         key = f"phase:{len(self.added_phases) + 1}"
         phase = PlanPhase(
             id=key, time_limit=spec.number_of_days, day_basis=basis, legislated=kind == tpl.LEGISLATED,
-            completed=False, start=start, end=end, count_basis=previous.count_basis,
+            completed=False, start=start, end=end,
         )
         for position, day in ((tpl.START, start), (tpl.END, end)):
             boundary = PlanMilestone(id=f"{key}:{position}", phase_id=key, position=position, anticipated=day)
