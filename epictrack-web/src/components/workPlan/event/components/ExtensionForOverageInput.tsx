@@ -8,7 +8,8 @@ import {
 } from "../../../shared";
 import TrackSelect from "../../../shared/TrackSelect";
 import { ListType } from "../../../../models/code";
-import { eventsApi } from "api/events";
+import { InterruptionKind } from "../../../../models/event";
+import { eventsApi, extensionKinds } from "api/events";
 import { showNotification } from "../../../shared/notificationProvider";
 import {
   COMMON_ERROR_MESSAGE,
@@ -21,8 +22,11 @@ interface ExtensionForOverageInputProps {
   days: number;
   endDate?: string;
   eaActId?: number;
+  workTypeId?: number;
   actSectionId?: number;
   onActSectionChange: (actSectionId?: number) => void;
+  interruptionKindId?: number;
+  onInterruptionKindChange: (interruptionKindId?: number) => void;
   reason: string;
   onReasonChange: (reason: string) => void;
 }
@@ -32,12 +36,16 @@ const ExtensionForOverageInput = ({
   days,
   endDate,
   eaActId,
+  workTypeId,
   actSectionId,
   onActSectionChange,
+  interruptionKindId,
+  onInterruptionKindChange,
   reason,
   onReasonChange,
 }: ExtensionForOverageInputProps) => {
   const [actSections, setActSections] = useState<ListType[]>([]);
+  const [kinds, setKinds] = useState<InterruptionKind[]>([]);
 
   useEffect(() => {
     if (!eaActId) return;
@@ -46,6 +54,14 @@ const ExtensionForOverageInput = ({
       .then(setActSections)
       .catch(() => showNotification(COMMON_ERROR_MESSAGE, { type: "error" }));
   }, [eaActId]);
+
+  useEffect(() => {
+    if (!workTypeId) return;
+    eventsApi
+      .listInterruptionKinds(workTypeId)
+      .then((all) => setKinds(extensionKinds(all)))
+      .catch(() => showNotification(COMMON_ERROR_MESSAGE, { type: "error" }));
+  }, [workTypeId]);
 
   const dayCount = `${days} day${days === 1 ? "" : "s"}`;
   return (
@@ -56,6 +72,17 @@ const ExtensionForOverageInput = ({
         extension dated {Moment(endDate).format(MONTH_DAY_YEAR)} will be added
         first.
       </ETParagraph>
+      <ETFormLabel required>Cause</ETFormLabel>
+      <div data-cy="overage-interruption-kind">
+        <TrackSelect
+          options={kinds}
+          value={kinds.find((kind) => kind.id === interruptionKindId)}
+          getOptionValue={(o: any) => String(o.id)}
+          getOptionLabel={(o: any) => o.name}
+          onChange={(o: any) => onInterruptionKindChange(o?.id)}
+          fullWidth
+        />
+      </div>
       <ETFormLabel required>Act Section</ETFormLabel>
       <div data-cy="overage-act-section">
         <TrackSelect

@@ -8,10 +8,13 @@ import { dateUtils } from "../../../../utils";
 import { ETFormLabel } from "../../../shared";
 import ExtensionSuspensionInput from "./ExtensionSuspensionInput";
 import ControlledDatePicker from "../../../shared/controlledInputComponents/ControlledDatePicker";
+import EventConfiguration from "../../../../models/eventConfiguration";
 
 interface ExtensionInputProps {
   isFormFieldsLocked: boolean;
   onChangeDay: () => void;
+  configuration?: EventConfiguration | null;
+  kindRequired?: boolean;
 }
 const ExtensionInput = (props: ExtensionInputProps) => {
   const {
@@ -99,7 +102,11 @@ const ExtensionInput = (props: ExtensionInputProps) => {
           }}
         />
       </Grid>
-      <ExtensionSuspensionInput isFormFieldsLocked={props.isFormFieldsLocked} />
+      <ExtensionSuspensionInput
+        isFormFieldsLocked={props.isFormFieldsLocked}
+        configuration={props.configuration}
+        kindRequired={props.kindRequired}
+      />
     </>
   );
 };

@@ -16,6 +16,8 @@ export interface TrackEventConfigurationDto {
   visibility: string;
   repeat_count: number;
   is_active: boolean;
+  role: string | null;
+  offset_days: number;
 }
 
 /** EventResponseSchema. */
@@ -34,6 +36,7 @@ export interface TrackMilestoneEventDto {
   high_priority: boolean;
   act_section_id: number;
   reason: string;
+  interruption_kind_id: number | null;
   decision_maker_id: number;
   number_of_attendees: number;
   number_of_responses: number;
@@ -72,3 +75,11 @@ export interface TrackNamedOptionDto {
 
 /** MilestoneEventBodyParameterSchema. */
 export type TrackMilestoneWriteDto = Partial<Record<string, unknown>>;
+
+/** InterruptionKindResponseSchema. */
+export interface TrackInterruptionKindDto {
+  id: number;
+  code: string;
+  name: string;
+  role: string;
+}
