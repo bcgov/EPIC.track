@@ -14,11 +14,13 @@
 """A phase's day counts: the one definition every screen and check uses."""
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from itertools import groupby
 from typing import List, NamedTuple, Optional
 
 from . import template as tpl
 
 TIME_LIMIT_EXTENSION = "TIME_LIMIT_EXTENSION"
+TIME_LIMIT_SUSPENSION = "TIME_LIMIT_SUSPENSION"
 TIME_LIMIT_RESUMPTION = "TIME_LIMIT_RESUMPTION"
 
 
@@ -90,9 +92,35 @@ def phase_days(facts: PhaseFacts, today: date) -> PhaseDays:
 
 
 def deadline(start: date, time_limit: int, day_basis: str, milestones: List[Milestone]) -> date:
-    """A legislated phase's END: its start plus the time allowed and the days suspended, less Day One's start day."""
-    days = time_limit + _dated_days(milestones, TIME_LIMIT_EXTENSION) + _dated_days(milestones, TIME_LIMIT_RESUMPTION)
+    """A legislated phase's END: its start plus the time allowed and the days suspended, less Day One's start day.
+
+    A suspension's days are on the resumption that ends it; until then, its own days are the estimate.
+    """
+    running = running_suspension(milestones)
+    days = (time_limit + _dated_days(milestones, TIME_LIMIT_EXTENSION) + _dated_days(milestones, TIME_LIMIT_RESUMPTION)
+            + (running.number_of_days or 0 if running else 0))
     return start + timedelta(days=days - (1 if day_basis == tpl.DAY_ONE else 0))
+
+
+def running_suspension(milestones: List[Milestone]) -> Optional[Milestone]:
+    """The dated suspension that no dated resumption has ended, pairing each with the next one by date.
+
+    On a day with both, a resumption first ends the suspension already running, then a new one starts.
+    """
+    running = None
+    clock = sorted((m for m in milestones if m.actual_date and m.role in (TIME_LIMIT_SUSPENSION, TIME_LIMIT_RESUMPTION)),
+                   key=lambda m: m.actual_date)
+    for _, same_day in groupby(clock, key=lambda m: m.actual_date):
+        same_day = list(same_day)
+        resumptions = sum(1 for m in same_day if m.role == TIME_LIMIT_RESUMPTION)
+        if running is not None and resumptions:
+            running, resumptions = None, resumptions - 1
+        for milestone in same_day:
+            if milestone.role == TIME_LIMIT_SUSPENSION:
+                running = milestone
+        if running is not None and resumptions:
+            running = None
+    return running
 
 
 def _dated_days(milestones: List[Milestone], role: str) -> int:

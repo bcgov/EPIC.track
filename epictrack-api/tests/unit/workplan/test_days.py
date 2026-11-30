@@ -18,7 +18,8 @@ import pytest
 
 from api.workplan.core import template as tpl
 from api.workplan.core.days import (
-    TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, Milestone, PhaseDays, PhaseFacts, phase_days)
+    TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION, Milestone, PhaseDays, PhaseFacts, deadline,
+    phase_days, running_suspension)
 
 START = date(2026, 1, 1)
 TODAY = date(2026, 1, 31)
@@ -115,3 +116,32 @@ def test_days_taken_is_never_below_zero():
     suspended = phase_days(PhaseFacts(start=START, end=_day(5), time_limit=60, milestones=[_resumption(9)]), TODAY)
 
     assert (before.days_taken, before.days_over, suspended.days_taken) == (0, -60, 0)
+
+
+def _suspension(days, actual_date):
+    return Milestone(TIME_LIMIT_SUSPENSION, actual_date, days)
+
+
+def test_a_deadline_counts_suspended_days_and_a_running_suspension_s_estimate():
+    """A resumed suspension adds the days on its resumption; a running one adds its estimate; a planned one nothing."""
+    resumed = [_suspension(5, _day(3)), _resumption(8, _day(11))]
+
+    assert deadline(START, 30, tpl.DAY_ZERO, resumed) == _day(38)
+    assert deadline(START, 30, tpl.DAY_ZERO, [*resumed, _suspension(6, _day(15))]) == _day(44)
+    assert deadline(START, 30, tpl.DAY_ZERO, [_suspension(6, None)]) == _day(30)
+
+
+def test_a_resumption_ends_the_suspension_before_it():
+    """Each suspension pairs with the next resumption by date, even one on the same day."""
+    same_day = [_resumption(0, _day(5)), _suspension(4, _day(5))]
+    later = _suspension(2, _day(9))
+
+    assert running_suspension(same_day) is None
+    assert running_suspension([*same_day, later]) is later
+
+
+def test_a_phase_can_be_suspended_again_the_day_it_resumes():
+    """The resumption ends the suspension already running, and the new one starts."""
+    again = _suspension(4, _day(5))
+
+    assert running_suspension([_suspension(2, _day(1)), _resumption(4, _day(5)), again]) is again

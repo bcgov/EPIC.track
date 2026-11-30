@@ -67,6 +67,7 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
                 id=phase.id, time_limit=phase.number_of_days or 0, day_basis=phase.day_basis.value,
                 legislated=bool(phase.legislated), completed=bool(phase.is_completed),
                 start=phase.start_date.date(), end=phase.end_date.date(), count_basis=V1_DAY_BASIS,
+                suspended_since=phase.suspended_date.date() if phase.is_suspended and phase.suspended_date else None,
             )
             for phase in phases
         }
@@ -129,6 +130,8 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
                 event.anticipated_date = _on(change["anticipated"], event.anticipated_date or event.actual_date)
             if "actual" in change:
                 event.actual_date = _on(change["actual"], event.actual_date or event.anticipated_date)
+            if "number_of_days" in change:
+                event.number_of_days = change["number_of_days"]
         phases = {phase.id: phase for phase in WorkPhase.query.filter(WorkPhase.id.in_(list(changes.phases)))}
         for phase_id, change in changes.phases.items():
             phase = phases[phase_id]
@@ -138,6 +141,11 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
                 phase.end_date = _on(change["end"], phase.end_date)
             if "completed" in change:
                 phase.is_completed = change["completed"]
+            if "suspended_since" in change:
+                since = change["suspended_since"]
+                phase.is_suspended = since is not None
+                if since is not None:
+                    phase.suspended_date = _on(since, phase.suspended_date or phase.start_date)
         for entry in CalendarEvent.query.filter(CalendarEvent.id.in_(list(changes.calendar))):
             entry.anticipated_date = _on(changes.calendar[entry.id], entry.anticipated_date)
         WorkGateway.apply(work_id, changes)
@@ -287,6 +295,7 @@ def _create_added(work_id: int, changes: Changeset, ids: Dict[Key, int]):
     # Children come after their source, so it exists by then.
     for key, milestone in changes.added.items():
         if key in ids:
+            db.session.get(Event, ids[key]).number_of_days = milestone.number_of_days
             continue
         source = db.session.get(Event, ids[milestone.anchor_id])
         event = Event(
