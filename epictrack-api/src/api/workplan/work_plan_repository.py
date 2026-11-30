@@ -22,6 +22,8 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
 
+from sqlalchemy import or_
+
 from api.models import (
     PRIMARY_CATEGORIES, ActionConfiguration, CalendarEvent, Event, EventConfiguration, OutcomeConfiguration, Work,
     WorkCalendarEvent, WorkPhase, WorkTemplateVersion, db)
@@ -86,7 +88,7 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
                 name=event.name, anticipated=(event.anticipated_date or event.actual_date).date(),
                 actual=event.actual_date.date() if event.actual_date else None,
                 number_of_days=event.number_of_days or 0, role=configuration.role,
-                anchor_id=by_configuration.get(configuration.anchor_configuration_id),
+                anchor_id=_anchor(event, configuration, by_configuration),
                 anchor_point=configuration.anchor_point.value, offset_days=configuration.offset_days,
                 in_cascade=configuration.event_category_id in _PRIMARY,
             )
@@ -148,6 +150,7 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
                     phase.suspended_date = _on(since, phase.suspended_date or phase.start_date)
         for entry in CalendarEvent.query.filter(CalendarEvent.id.in_(list(changes.calendar))):
             entry.anticipated_date = _on(changes.calendar[entry.id], entry.anticipated_date)
+        _delete(changes)
         WorkGateway.apply(work_id, changes)
 
 
@@ -310,6 +313,23 @@ def _create_added(work_id: int, changes: Changeset, ids: Dict[Key, int]):
         source = db.session.get(Event, ids[entry.anchor_id])
         configuration = db.session.get(EventConfiguration, entry.configuration_id)
         _add_calendar_entry(configuration, _on(entry.anticipated, _when(source)), source.id)
+
+
+def _anchor(event: Event, configuration: EventConfiguration, by_configuration: Dict[int, int]) -> Optional[int]:
+    """The event a child is dated from: its source, or the first event of its anchor's configuration."""
+    if configuration.anchor_configuration_id is None:
+        return None
+    if event.source_event_id is not None and by_configuration.get(configuration.anchor_configuration_id):
+        return event.source_event_id
+    return by_configuration.get(configuration.anchor_configuration_id)
+
+
+def _delete(changes: Changeset):
+    deleted, deleted_calendar = list(changes.deleted), list(changes.deleted_calendar)
+    for row in [*Event.query.filter(or_(Event.id.in_(deleted), Event.source_event_id.in_(deleted))),
+                *WorkCalendarEvent.query.filter(WorkCalendarEvent.calendar_event_id.in_(deleted_calendar)),
+                *CalendarEvent.query.filter(CalendarEvent.id.in_(deleted_calendar))]:
+        row.is_active, row.is_deleted = False, True
 
 
 def _add_calendar_entry(configuration: EventConfiguration, when: datetime, source_event_id: int):
