@@ -52,13 +52,14 @@ def plan_new_work(version: tpl.Version) -> List[PlannedPhase]:
     plan, start = [], 0
     for phase in version.phases:
         end = start + phase.number_of_days - (1 if phase.day_basis == tpl.DAY_ONE else 0)
-        plan.append(_plan_phase(phase, start, end))
+        plan.append(plan_phase(phase, start, end))
         if phase.in_default_sequence:
             start = end + 1
     return plan
 
 
-def _plan_phase(phase: tpl.Phase, start: int, end: int) -> PlannedPhase:
+def plan_phase(phase: tpl.Phase, start: int, end: int) -> PlannedPhase:
+    """When one phase's milestones fall, in days from the work's start."""
     events: Dict[uuid.UUID, tpl.Event] = {event.key: event for event in phase.events}
     days: Dict[uuid.UUID, int] = {}
 

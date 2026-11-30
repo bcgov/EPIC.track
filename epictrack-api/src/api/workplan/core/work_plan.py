@@ -98,3 +98,30 @@ class WorkPlan:
             self.milestones[i] for i in phase.milestone_ids
             if self.milestones[i].position == position and self.milestones[i].in_cascade
         ), None)
+
+
+class ChangeRefusedError(Exception):
+    """A change the rules don't allow."""
+
+    def __init__(self, message: str):
+        """Keep the message the user sees."""
+        super().__init__(message)
+        self.message = message
+
+
+@dataclass
+class Addition:
+    """A milestone being added, with the children dated from it, all on temporary keys."""
+
+    milestone: PlanMilestone
+    children: List[PlanMilestone] = field(default_factory=list)
+    calendar: List[PlanCalendarEntry] = field(default_factory=list)
+
+
+_POSITION_ORDER = {tpl.START: 0, tpl.INTERMEDIATE: 1, tpl.END: 2}
+
+
+def order_key(milestone: PlanMilestone) -> tuple:
+    """Milestones by date; on the same day START first, END last, and one being added after the others."""
+    added = isinstance(milestone.id, str)
+    return milestone.date, _POSITION_ORDER[milestone.position], added, str(milestone.id) if added else milestone.id

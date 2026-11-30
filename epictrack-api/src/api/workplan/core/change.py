@@ -15,31 +15,15 @@
 import copy
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Dict, List, Optional, Set
+from typing import Callable, Dict, List, Optional, Set
 
 from . import template as tpl
 from .days import (
     TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION, Milestone, deadline, running_suspension,
     suspension_pairs)
-from .work_plan import Key, PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan
-
-
-class ChangeRefusedError(Exception):
-    """A change the rules don't allow."""
-
-    def __init__(self, message: str):
-        """Keep the message the user sees."""
-        super().__init__(message)
-        self.message = message
-
-
-@dataclass
-class Addition:
-    """A milestone being added, with the children dated from it, all on temporary keys."""
-
-    milestone: PlanMilestone
-    children: List[PlanMilestone] = field(default_factory=list)
-    calendar: List[PlanCalendarEntry] = field(default_factory=list)
+from .effects import OutcomeEffects, PlanEffect
+from .work_plan import (  # noqa: F401 (ChangeRefusedError and Addition are imported from here)
+    Addition, ChangeRefusedError, Key, PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan, order_key)
 
 
 @dataclass
@@ -55,6 +39,9 @@ class ChangeRequest:  # pylint: disable=too-many-instance-attributes
     # A correction may change a dated milestone's actual date or dated days.
     correcting: bool = False
     deleting: bool = False
+    # What the outcome does when this change first dates the milestone, and the rule set's day basis for new phases.
+    effects: List[PlanEffect] = field(default_factory=list)
+    day_basis: Optional[Callable] = None
 
 
 @dataclass
@@ -71,6 +58,20 @@ class Changeset:  # pylint: disable=too-many-instance-attributes
     added_calendar: Dict[Key, PlanCalendarEntry] = field(default_factory=dict)
     deleted: Set[Key] = field(default_factory=set)
     deleted_calendar: Set[Key] = field(default_factory=set)
+    # What an outcome's effects change in the plan's shape.
+    skipped: Set[Key] = field(default_factory=set)
+    skipped_calendar: Set[Key] = field(default_factory=set)
+    skipped_phases: Set[int] = field(default_factory=set)
+    # {configuration id, or an occurrence's key: position}
+    positions: Dict[Key, str] = field(default_factory=dict)
+    # {configuration id, or an occurrence's key: (the configuration it's dated from, offset days)}
+    anchors: Dict[Key, tuple] = field(default_factory=dict)
+    # The phases an outcome adds, in order: {key, template_phase_id, name, time_limit_kind, day_basis, after, start, end}
+    added_phases: List[dict] = field(default_factory=list)
+    # {temporary key: {"configuration_id": the occurrence copied, "visibility": str, "name": str}}
+    occurrences: Dict[Key, dict] = field(default_factory=dict)
+    # A completed work has a phase to do again.
+    work_reopened: bool = False
     # Completed phases whose days a correction or deletion changes, for the overage gate.
     recounted: Set[int] = field(default_factory=set)
     current_phase_id: Optional[int] = None
@@ -96,17 +97,11 @@ def _days(number: int) -> timedelta:
     return timedelta(days=number)
 
 
-_POSITION_ORDER = {tpl.START: 0, tpl.INTERMEDIATE: 1, tpl.END: 2}
 _INTERRUPTIONS = (TIME_LIMIT_SUSPENSION, TIME_LIMIT_RESUMPTION)
+_order = order_key
 
 
-def _order(milestone: PlanMilestone) -> tuple:
-    # On the same day: START first, END last, and a milestone being added after the others.
-    added = isinstance(milestone.id, str)
-    return milestone.date, _POSITION_ORDER[milestone.position], added, str(milestone.id) if added else milestone.id
-
-
-class _Planner:  # pylint: disable=too-many-instance-attributes
+class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
     def __init__(self, plan: WorkPlan, request: ChangeRequest, today: date):
         self.plan = plan
         self.request = request
@@ -136,6 +131,7 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
         self.days_moved = 0
         self.asks_to_push = False
         self.past_deadline = False
+        self._init_effects()
 
     def _insert(self, addition: Addition):
         for milestone in [addition.milestone, *addition.children]:
@@ -178,6 +174,8 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
                 self._clock_moved(index)
             if request.push:
                 self._push(later, self.days_moved)
+        if request.effects:
+            self._apply_effects()
         self._date_children()
         self._settle()
 
@@ -326,12 +324,16 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
         if index + 1 < len(self.plan.phases):
             self._set_next_start(index + 1, end, days)
 
-    def _set_next_start(self, index: int, end: PlanMilestone, days: int):
+    def _set_next_start(self, index: int, end: PlanMilestone, days: int, align: bool = False):
         phase = self.plan.phases[index]
         start = self.plan.boundary(phase, tpl.START)
         if start is None:
             return
-        recorded = self.aligning and end.id == self.milestone.id
+        recorded = align or (self.aligning and end.id == self.milestone.id)
+        if start.actual and start.id in self.recorded_starts:
+            # This change recorded it from an end that's moved since, so it's planned again from where it was put.
+            start.anticipated, start.actual = start.actual, None
+            self.recorded_starts.discard(start.id)
         # Recording the end aligns the next start with it; a planned move keeps any gap the work already has.
         target = end.date + _days(1) if recorded else start.date + _days(days)
         if start.actual:
@@ -350,10 +352,11 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
             self._shift_from(index, shift)
             return
         shift = (target - start.date).days
-        if recorded and target <= self.today:
+        if recorded and end.actual and target <= self.today:
             # Recording the end opens the next phase, once that day has come.
             start.actual = target
             self.moved.add(start.id)
+            self.recorded_starts.add(start.id)
         self._shift_from(index, shift)
 
     def _shift_from(self, index: int, shift: int):
@@ -425,17 +428,7 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
             raise ChangeRefusedError("A phase's start and end can't be deleted.")
         if milestone.role == TIME_LIMIT_SUSPENSION and self._pairs().get(milestone.id) is not None:
             raise ChangeRefusedError("The suspension has been resumed: delete its resumption first.")
-        doomed = {milestone.id}
-        while True:
-            children = {m.id for m in self.plan.milestones.values() if m.anchor_id in doomed} - doomed
-            if not children:
-                break
-            doomed |= children
-        for key in doomed:
-            gone = self.plan.milestones.pop(key)
-            self.plan.phase(gone.phase_id).milestone_ids.remove(key)
-        self.deleted = doomed
-        self.deleted_calendar = {entry.id for entry in self.plan.calendar if entry.anchor_id in doomed}
+        self.deleted, self.deleted_calendar = self._take_out({milestone.id}, skip=False)
         if self.phase.completed and running_suspension(self._facts(self.phase)):
             raise ChangeRefusedError("The phase is complete, so it can't be left suspended: keep the resumption.")
         if milestone.actual and milestone.role in (TIME_LIMIT_EXTENSION, TIME_LIMIT_SUSPENSION, TIME_LIMIT_RESUMPTION):
@@ -453,7 +446,7 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
                     self.moved.add(child.id)
                     changed = True
         for entry in self.plan.calendar:
-            if entry.anchor_id in self.moved:
+            if entry.anchor_id in self.moved and entry.anchor_id in self.plan.milestones:
                 entry.anticipated = self._anchored(self.plan.milestones[entry.anchor_id], entry.anchor_point,
                                                    entry.offset_days)
 
@@ -514,8 +507,10 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
             for name in ("anticipated", "actual", "number_of_days"):
                 if getattr(milestone, name) != getattr(old, name):
                     result.milestones.setdefault(milestone_id, {})[name] = getattr(milestone, name)
-        for phase, old in zip(self.plan.phases, before.phases):
-            for name in ("start", "end", "completed", "suspended_since"):
+        old_phases = {phase.id: phase for phase in before.phases}
+        kept = [(phase, old_phases[phase.id]) for phase in self.plan.phases if phase.id in old_phases]
+        for phase, old in kept:
+            for name in ("start", "end", "completed", "suspended_since", "day_basis"):
                 if getattr(phase, name) != getattr(old, name):
                     result.phases.setdefault(phase.id, {})[name] = getattr(phase, name)
             if phase.completed and not old.completed:
@@ -523,8 +518,7 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
         result.deleted, result.deleted_calendar = self.deleted, self.deleted_calendar
         if self.request.correcting or self.request.deleting:
             result.recounted = {
-                phase.id for phase, old in zip(self.plan.phases, before.phases)
-                if phase.id in self.reshaped and phase.completed and old.completed
+                phase.id for phase, old in kept if phase.id in self.reshaped and phase.completed and old.completed
             }
         for entry, old in zip(self.plan.calendar, before.calendar):
             if entry.id in self.deleted_calendar:
@@ -533,12 +527,14 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
                 result.calendar[entry.id] = entry.anticipated
         for entry in self.plan.calendar[len(before.calendar):]:
             result.added_calendar[entry.id] = entry
-        # Only closing a phase moves the work on: an ended work keeps its current phase and state.
-        if result.closed_phases:
+        # Only closing, adding or skipping a phase moves the work on: an ended work keeps its current phase and state.
+        if result.closed_phases or self._resequenced():
             current = next((phase.id for phase in self.plan.phases if not phase.completed), None)
             if current != before.current_phase_id:
                 result.current_phase_id = current
             result.work_completed = current is None
+            result.work_reopened = current is not None and all(phase.completed for phase in before.phases)
         if self.plan.work_start != before.work_start:
             result.work_start = self.plan.work_start
+        self._effect_changes(result)
         return result
