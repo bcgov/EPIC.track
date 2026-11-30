@@ -84,11 +84,21 @@ def test_under_v2_a_dated_extension_or_suspension_needs_its_kind(client, auth_he
     assert session.get(Event, saved.json["id"]).interruption_kind_id == kind
 
 
+def _other_rule_set_s_extension_kind(session):
+    kind = InterruptionKind(rule_set="OTHER", code="OTHER_EXTENSION", name="Other extension", role=EXTENSION,
+                            sort_order=9)
+    session.add(kind)
+    session.commit()
+    return kind.id
+
+
 @pytest.mark.parametrize("phase_engine", [engine.V1, engine.V2])
-def test_a_kind_has_to_fit_the_milestone(app, client, auth_header, session, phase_engine):
-    """A suspension's kind can't be given to an extension, under either engine."""
+@pytest.mark.parametrize("kind", [lambda session: _kind("PROPONENT_SUSPENSION"), _other_rule_set_s_extension_kind],
+                         ids=["another role", "another rule set"])
+def test_a_kind_has_to_fit_the_milestone(app, client, auth_header, session, phase_engine, kind):
+    """An extension can't take a suspension's kind, or one from another rule set, under either engine."""
     _, (phase, configuration) = first_work_with(client, auth_header, session, _with_role(EXTENSION))
-    request = _request(configuration, phase, dated=False, interruption_kind_id=_kind("PROPONENT_SUSPENSION"))
+    request = _request(configuration, phase, dated=False, interruption_kind_id=kind(session))
 
     with patch.dict(app.config, {"PHASE_ENGINE": phase_engine}):
         refused = _add(client, auth_header, session, phase.id, request)
@@ -111,3 +121,22 @@ def test_v1_dates_an_extension_without_a_kind_and_v2_still_edits_it(app, client,
 
     assert added.status_code == HTTPStatus.CREATED, added.json
     assert edited.status_code == HTTPStatus.OK, edited.json
+
+
+@pytest.mark.usefixtures("v2")
+def test_under_v2_the_kind_can_t_be_cleared_as_the_milestone_is_dated(client, auth_header, session):
+    """Dating a planned extension keeps the kind it has, but not when the same save clears it."""
+    _, (phase, configuration) = first_work_with(client, auth_header, session, _with_role(EXTENSION))
+    planned = _request(configuration, phase, dated=False, interruption_kind_id=_kind("EAO_EXTENSION"))
+    dated = {**_request(configuration, phase), "interruption_kind_id": None}
+    added = _add(client, auth_header, session, phase.id, planned)
+
+    session.expunge_all()
+    url = f"/api/v1/milestones/events/{added.json['id']}?push_events=false"
+    cleared = client.put(url, json=dated, headers=auth_header)
+    kept = client.put(url, json={k: v for k, v in dated.items() if k != "interruption_kind_id"}, headers=auth_header)
+
+    assert added.status_code == HTTPStatus.CREATED, added.json
+    assert cleared.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert "Choose the kind of" in cleared.get_data(as_text=True)
+    assert kept.status_code == HTTPStatus.OK, kept.json

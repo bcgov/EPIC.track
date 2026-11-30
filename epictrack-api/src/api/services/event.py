@@ -311,7 +311,10 @@ class EventService:
         if data.get("interruption_kind_id") is not None:
             InterruptionKindService.check_fits(data["interruption_kind_id"], configuration)
             return
-        if configuration.role not in _INTERRUPTIONS or (event and event.interruption_kind_id is not None):
+        if configuration.role not in _INTERRUPTIONS:
+            return
+        # The kind the save leaves: a request can clear the stored one.
+        if "interruption_kind_id" not in data and event and event.interruption_kind_id is not None:
             return
         dating = data.get("actual_date") and not (event and event.actual_date)
         if runs_v2() and dating:
