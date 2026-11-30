@@ -473,6 +473,15 @@ def test_a_suspension_started_the_day_the_last_one_resumed_can_be_revised():
     assert _change(_suspended_again(25), 27, days=6).days_moved == 2
 
 
+def _completed(plan):
+    """The plan with phases 1 and 2 recorded and complete."""
+    for milestone_id in (11, 13, 21, 23):
+        plan.milestones[milestone_id].actual = plan.milestones[milestone_id].anticipated
+    plan.phases[0].completed = plan.phases[1].completed = True
+    plan.current_phase_id = 3
+    return plan
+
+
 def _closing_while_suspended():
     plan = _suspended()
     for milestone_id in (11, 13):
@@ -487,9 +496,13 @@ def _closing_while_suspended():
     (lambda: _add_on_clock(_suspended(), TIME_LIMIT_RESUMPTION, 12, 0), "before its suspension"),
     (lambda: _change(_resumed(), 25, days=8), "has ended"),
     (lambda: _change(_suspended_again(30), 25, days=8), "has ended"),
+    (lambda: _change(_suspended_again(30), 26, actual=35, correcting=True), "reorder"),
+    (lambda: _change(_suspended_again(30), 27, actual=20, correcting=True), "reorder"),
+    (lambda: _change(_completed(_resumed()), 26, deleting=True), "can't be left suspended"),
     (_closing_while_suspended, "suspended phase"),
 ], ids=["second suspension", "nothing to resume", "resumed first", "estimate after resuming",
-        "estimate of an earlier suspension", "closing"])
+        "estimate of an earlier suspension", "resumption corrected past the next suspension",
+        "suspension corrected before the last resumption", "resumption of a completed phase deleted", "closing"])
 def test_the_suspension_rules(change, refusal):
     """One suspension at a time, each resumed after it starts, and a phase resumes before it completes."""
     with pytest.raises(ChangeRefusedError, match=refusal):

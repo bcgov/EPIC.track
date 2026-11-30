@@ -19,10 +19,10 @@ engine can run the work if an environment switches back.
 """
 import uuid
 from collections import defaultdict
-
-from sqlalchemy import or_
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional
+
+from sqlalchemy import or_
 
 from api.models import (
     PRIMARY_CATEGORIES, ActionConfiguration, CalendarEvent, Event, EventConfiguration, OutcomeConfiguration, Work,

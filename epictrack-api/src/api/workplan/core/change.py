@@ -97,6 +97,7 @@ def _days(number: int) -> timedelta:
 
 
 _POSITION_ORDER = {tpl.START: 0, tpl.INTERMEDIATE: 1, tpl.END: 2}
+_INTERRUPTIONS = (TIME_LIMIT_SUSPENSION, TIME_LIMIT_RESUMPTION)
 
 
 def _order(milestone: PlanMilestone) -> tuple:
@@ -155,8 +156,11 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
         old_date = milestone.date
         old_end = milestone.date + _days(milestone.number_of_days)
         later = self._later_in_phase(milestone) if milestone.in_cascade else []
+        paired = self._pair_ids()
         clock = self._clock_change()
         milestone.anticipated, milestone.actual = request.anticipated, request.actual
+        if request.correcting and milestone.role in _INTERRUPTIONS and self._pair_ids() != paired:
+            raise ChangeRefusedError("A correction can't reorder the phase's suspensions and resumptions.")
         if milestone.role != TIME_LIMIT_RESUMPTION:
             milestone.number_of_days = request.number_of_days
         self.moved.add(milestone.id)
@@ -253,6 +257,9 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
         old = resumption.number_of_days
         resumption.number_of_days = (resumed - suspended).days
         return resumption.number_of_days - old
+
+    def _pair_ids(self) -> Dict[Key, Optional[Key]]:
+        return {suspension: resumption.id if resumption else None for suspension, resumption in self._pairs().items()}
 
     def _pairs(self) -> Dict[Key, Optional[PlanMilestone]]:
         """The phase's dated suspensions, by id, each with the resumption that ended it."""
@@ -429,6 +436,8 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
             self.plan.phase(gone.phase_id).milestone_ids.remove(key)
         self.deleted = doomed
         self.deleted_calendar = {entry.id for entry in self.plan.calendar if entry.anchor_id in doomed}
+        if self.phase.completed and running_suspension(self._facts(self.phase)):
+            raise ChangeRefusedError("The phase is complete, so it can't be left suspended: keep the resumption.")
         if milestone.actual and milestone.role in (TIME_LIMIT_EXTENSION, TIME_LIMIT_SUSPENSION, TIME_LIMIT_RESUMPTION):
             self._clock_moved(index)
 
