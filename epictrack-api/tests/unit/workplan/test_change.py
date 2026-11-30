@@ -434,7 +434,7 @@ def test_revising_a_suspension_s_estimate_moves_the_plan_by_the_difference():
 
 def test_the_resumption_replaces_the_estimate_with_the_days_suspended():
     """It records the days since the suspension, the plan moves by what the estimate missed, and the phase resumes."""
-    changes = _add_on_clock(_suspended(), TIME_LIMIT_RESUMPTION, 25, 0)
+    changes = _add_on_clock(_suspended(), TIME_LIMIT_RESUMPTION, 25, 3)
 
     assert changes.added["new"].number_of_days == 10
     assert _planned(changes) == {23: 50, 31: 51, 32: 60, 33: 70}
@@ -442,9 +442,33 @@ def test_the_resumption_replaces_the_estimate_with_the_days_suspended():
 
 
 def _resumed():
+    """Phase 2 resumed on day 25 after 10 days suspended, its END on the deadline that gives."""
     plan = _on_clock(_suspended(), 26, TIME_LIMIT_RESUMPTION, 25, 10)
-    plan.phases[1].suspended_since = None
+    for milestone_id in (23, 31, 32, 33):
+        plan.milestones[milestone_id].anticipated += timedelta(days=4)
+    plan.phases[1].end, plan.phases[1].suspended_since = _day(50), None
+    plan.phases[2].start, plan.phases[2].end = _day(51), _day(70)
     return plan
+
+
+def test_a_phase_can_be_suspended_again_the_day_it_resumes():
+    """The new suspension is the running one, so its estimate moves the plan."""
+    changes = _add_on_clock(_resumed(), TIME_LIMIT_SUSPENSION, 25, 4)
+
+    assert _planned(changes) == {23: 54, 31: 55, 32: 64, 33: 74}
+    assert changes.phases[2]["suspended_since"] == _day(25)
+
+
+def _suspended_again(day):
+    """Phase 2 suspended again on `day` with a 4-day estimate, after resuming on day 25."""
+    plan = _on_clock(_resumed(), 27, TIME_LIMIT_SUSPENSION, day, 4)
+    plan.phases[1].suspended_since = _day(day)
+    return plan
+
+
+def test_a_suspension_started_the_day_the_last_one_resumed_can_be_revised():
+    """It's the running suspension, so revising its estimate moves the plan."""
+    assert _change(_suspended_again(25), 27, days=6).days_moved == 2
 
 
 def _closing_while_suspended():
@@ -460,14 +484,18 @@ def _closing_while_suspended():
     (lambda: _add_on_clock(_work(), TIME_LIMIT_RESUMPTION, 20, 0), "no suspension"),
     (lambda: _add_on_clock(_suspended(), TIME_LIMIT_RESUMPTION, 12, 0), "before its suspension"),
     (lambda: _change(_resumed(), 25, days=8), "has ended"),
+    (lambda: _change(_suspended_again(30), 25, days=8), "has ended"),
     (_closing_while_suspended, "suspended phase"),
-], ids=["second suspension", "nothing to resume", "resumed first", "estimate after resuming", "closing"])
+], ids=["second suspension", "nothing to resume", "resumed first", "estimate after resuming",
+        "estimate of an earlier suspension", "closing"])
 def test_the_suspension_rules(change, refusal):
     """One suspension at a time, each resumed after it starts, and a phase resumes before it completes."""
     with pytest.raises(ChangeRefusedError, match=refusal):
         change()
 
 
-def test_a_resumption_s_days_are_the_planner_s():
-    """Days sent with a dated resumption are ignored, since they're the days it recorded."""
-    assert _change(_resumed(), 26, days=3).milestones == {}
+def test_a_dated_resumption_s_days_are_part_of_the_record():
+    """They're the days it recorded, so they can't be changed, though the rest of it can be saved."""
+    with pytest.raises(ChangeRefusedError, match="resumption's days"):
+        _change(_resumed(), 26, days=3)
+    assert _change(_resumed(), 26).milestones == {}

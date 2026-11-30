@@ -138,3 +138,10 @@ def test_a_resumption_ends_the_suspension_before_it():
 
     assert running_suspension(same_day) is None
     assert running_suspension([*same_day, later]) is later
+
+
+def test_a_phase_can_be_suspended_again_the_day_it_resumes():
+    """The resumption ends the suspension already running, and the new one starts."""
+    again = _suspension(4, _day(5))
+
+    assert running_suspension([_suspension(2, _day(1)), _resumption(4, _day(5)), again]) is again

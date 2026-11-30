@@ -164,6 +164,9 @@ def test_a_suspension_and_its_resumption_move_the_plan(client, auth_header, sess
     assert _planned([end, next_start], session) == {i: day + timedelta(days=10) for i, day in before.items()}
     assert session.get(Event, resumed.json["id"]).number_of_days == 10
     assert session.get(WorkPhase, phase_id).is_suspended is False
+    changed = _save(client, auth_header, session, resumed.json["id"], {**resume, "number_of_days": 3})
+    assert changed.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert session.get(Event, resumed.json["id"]).number_of_days == 10
 
 
 def test_a_resumption_needs_a_suspension(client, auth_header, session):

@@ -142,7 +142,7 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
         later = self._later_in_phase(milestone) if milestone.in_cascade else []
         clock = self._clock_change()
         milestone.anticipated, milestone.actual = request.anticipated, request.actual
-        if milestone.role != TIME_LIMIT_RESUMPTION:
+        if not (milestone.role == TIME_LIMIT_RESUMPTION and self.recording):
             milestone.number_of_days = request.number_of_days
         self.moved.add(milestone.id)
         # A milestone pushes by how far its end moves; a clock milestone, by the days it adds to the clock.
@@ -192,7 +192,8 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
             return request.number_of_days
         if milestone.actual is None or request.number_of_days == milestone.number_of_days:
             return 0
-        if any(m.role == TIME_LIMIT_RESUMPTION and m.actual and m.actual >= milestone.actual for m in self._in_phase()):
+        running = running_suspension(self._facts(self.phase))
+        if running is None or running.actual_date != milestone.actual:
             raise ChangeRefusedError("The suspension has ended, so its days are on the resumption.")
         return request.number_of_days - milestone.number_of_days
 
@@ -200,6 +201,8 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
         """A resumption records the days suspended, which replace the suspension's estimate."""
         milestone, request = self.milestone, self.request
         if not self.recording:
+            if milestone.actual and request.number_of_days != milestone.number_of_days:
+                raise ChangeRefusedError("A resumption's days are the days suspended, so they can't be changed.")
             return 0
         running = running_suspension(self._facts(self.phase, excluding=milestone.id))
         if running is None:
@@ -214,9 +217,6 @@ class _Planner:  # pylint: disable=too-many-instance-attributes
             running = running_suspension(self._facts(self.phase))
             self.phase.suspended_since = running.actual_date if running else None
         self._follow_deadline(index)
-
-    def _in_phase(self) -> List[PlanMilestone]:
-        return [self.plan.milestones[i] for i in self.phase.milestone_ids]
 
     def _facts(self, phase: PlanPhase, excluding: Optional[Key] = None) -> List[Milestone]:
         return [
