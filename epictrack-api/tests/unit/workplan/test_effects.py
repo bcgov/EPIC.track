@@ -147,6 +147,18 @@ def test_an_interregnum_makes_the_legislated_phase_after_it_count_from_day_zero(
     assert changes.phases[3]["day_basis"] == tpl.DAY_ZERO
 
 
+def test_an_added_phase_counts_its_days_by_its_own_basis():
+    """A Day Zero phase added after a Day One one has its END on its own deadline, not past it."""
+    plan = _plan()
+    plan.phases[0].day_basis = plan.phases[0].count_basis = tpl.DAY_ONE
+    add = PlanEffect("ADD_PHASES", phase_to_add=PhaseToAdd(7, "Decision", tpl.LEGISLATED, 20))
+
+    changes = _record(plan, 13, 10, add, day_basis=lambda phase, previous: tpl.DAY_ZERO)
+
+    assert changes.added_phases[0]["end"] == _day(31)
+    assert changes.past_deadline is False
+
+
 def _occurrence(key, offset, **params):
     milestone = _milestone(key, 1, tpl.INTERMEDIATE, 0, configuration_id=112)
     return PlanEffect("ADD_OCCURRENCE", params={"offset_days": offset, **params}, target_configuration_id=112,
