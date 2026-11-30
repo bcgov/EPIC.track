@@ -69,6 +69,7 @@ from .common_service import find_event_date, event_compare_func
 
 # The milestone roles that take an interruption kind, and what the user calls them.
 _INTERRUPTIONS = {"TIME_LIMIT_EXTENSION": "extension", "TIME_LIMIT_SUSPENSION": "suspension"}
+_EXTENSION = "TIME_LIMIT_EXTENSION"
 
 
 # pylint:disable=not-callable, too-many-lines
@@ -253,11 +254,16 @@ class EventService:
     def _update_event_from_plan(cls, event: Event, data: dict, push_events: bool, commit: bool) -> Event:
         """Save a milestone's dates through the v2 planner, with everything they move."""
         had_actual = event.actual_date is not None
+        if cls._is_correction(event, data):
+            authorisation.check_auth(one_of_roles=(KeycloakRole.EXTENDED_EDIT.value,), work_id=event.work_id)
         changes = None if current_app.config["SKIP_EVENT_LOGIC"] else cls._plan_change(event, data, push_events)
         cls._check_phases_can_close(event.work_id, changes)
+        overages = cls._overages(event.work_id, changes.recounted if changes else set())
+        savepoint = db.session.begin_nested()
         event = event.update(data, commit=False)
         if changes is not None:
             WorkPlanRepository.save(event.work_id, changes)
+        cls._check_recounted(event.work_id, overages, savepoint)
         if event.actual_date and not had_actual:
             cls._process_actions(event, data.get("outcome_id", None))
             cls._post_process_actions(event, event.work_id)
@@ -345,8 +351,52 @@ class EventService:
         request = ChangeRequest(
             milestone_id=event.id, anticipated=anticipated.date(), actual=actual.date() if actual else None,
             number_of_days=data.get("number_of_days", event.number_of_days) or 0, push=bool(push_events),
+            correcting=cls._is_correction(event, data),
         )
         return cls._planned(plan, request)
+
+    @staticmethod
+    def _is_correction(event: Event, data: dict) -> bool:
+        """A change to a dated milestone's actual date, or to a dated extension's days."""
+        if event.actual_date is None:
+            return False
+        actual = data.get("actual_date") if "actual_date" in data else event.actual_date
+        if actual is None or actual.date() != event.actual_date.date():
+            return True
+        days = data.get("number_of_days", event.number_of_days) or 0
+        return event.event_configuration.role == _EXTENSION and days != (event.number_of_days or 0)
+
+    @classmethod
+    def _overages(cls, work_id: int, phase_ids) -> Dict[int, int]:
+        """Days over its time each completed phase is, by its recorded dates."""
+        if not phase_ids:
+            return {}
+        work_events = cls.find_events(work_id, None, PRIMARY_CATEGORIES)
+        overages = {}
+        for phase_id in phase_ids:
+            events = [e for e in work_events if e.event_configuration.work_phase_id == phase_id]
+            end = next((e for e in events if e.event_position == EventPositionEnum.END.value and e.actual_date), None)
+            if end is not None:
+                days = cls._overage_days_if_ended(WorkPhase.find_by_id(phase_id), events, end.actual_date)
+                overages[phase_id] = days or 0
+        return overages
+
+    @classmethod
+    def _check_recounted(cls, work_id: int, before: Dict[int, int], savepoint) -> None:
+        """A correction can't leave a completed phase further over its time than the overage rules allow."""
+        if not before:
+            return
+        db.session.flush()
+        work_events = cls.find_events(work_id, None, PRIMARY_CATEGORIES)
+        try:
+            for phase_id, days in cls._overages(work_id, before).items():
+                if days > max(before[phase_id], 0):
+                    events = [e for e in work_events if e.event_configuration.work_phase_id == phase_id]
+                    end = next(e for e in events if e.event_position == EventPositionEnum.END.value)
+                    cls._check_phase_can_close(WorkPhase.find_by_id(phase_id), events, end.actual_date)
+        except UnprocessableEntityError:
+            savepoint.rollback()
+            raise
 
     @classmethod
     def _plan_addition(cls, configuration: EventConfiguration, data: dict, push_events: bool) -> Changeset:
@@ -1528,6 +1578,8 @@ class EventService:
                 )
                 checked_work_ids.add(event.work_id)
         cls._check_no_required_milestones(events_query)
+        if any(event.actual_date for event in events):
+            raise UnprocessableEntityError("Locked events cannot be deleted")
 
         for event in events:
             event.is_active = False
@@ -1553,9 +1605,31 @@ class EventService:
         )
         cls._check_no_required_milestones(events)
         if event.actual_date:
-            raise UnprocessableEntityError("Locked events cannot be deleted")
+            if not runs_v2():
+                raise UnprocessableEntityError("Locked events cannot be deleted")
+            authorisation.check_auth(one_of_roles=(KeycloakRole.EXTENDED_EDIT.value,), work_id=event.work_id)
+            return cls._delete_event_from_plan(event)
         demi_marks.mark_rows(events, demi_marks.DELETE)
         events.update({"is_active": False, "is_deleted": True})
+        db.session.commit()
+        return "Deleted successfully"
+
+    @classmethod
+    def _delete_event_from_plan(cls, event: Event) -> str:
+        """Delete a dated milestone through the v2 planner, which re-plans what it counted for."""
+        plan = WorkPlanRepository.load(event.work_id)
+        if event.id not in plan.milestones:
+            raise UnprocessableEntityError("Locked events cannot be deleted")
+        milestone = plan.milestones[event.id]
+        request = ChangeRequest(
+            milestone_id=event.id, anticipated=milestone.anticipated, actual=milestone.actual,
+            number_of_days=milestone.number_of_days, push=False, deleting=True,
+        )
+        changes = cls._planned(plan, request)
+        overages = cls._overages(event.work_id, changes.recounted)
+        savepoint = db.session.begin_nested()
+        WorkPlanRepository.save(event.work_id, changes)
+        cls._check_recounted(event.work_id, overages, savepoint)
         db.session.commit()
         return "Deleted successfully"
 
