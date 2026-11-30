@@ -34,3 +34,5 @@ class WorkGateway:  # pylint: disable=too-few-public-methods
             work.work_state, work.is_completed = WorkStateEnum.IN_PROGRESS, False
         if changes.work_start is not None:
             work.start_date += timedelta(days=(changes.work_start - work.start_date.date()).days)
+        if changes.work_start_locked:
+            work.start_date_locked = True

@@ -353,9 +353,7 @@ class _Builder:  # pylint: disable=too-many-instance-attributes, too-few-public-
 
     def _lock_work_start_date(self, params, source):
         source.event.sets_work_start = True
-        if params.get("start_at"):
-            self.notes.append(f"{source.label}: sets the work start, without its start_at of {params['start_at']}")
-        return []
+        return [tpl.Effect("SET_WORK_START", params={"offset_days": int(params.get("start_at") or 0)})]
 
     def _set_event_name(self, _params, source):
         self.notes.append(f"{source.label}: dropped, as milestones are no longer renamed")

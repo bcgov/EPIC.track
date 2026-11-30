@@ -102,6 +102,8 @@ CORE_EFFECT_KINDS = (
     ),
     EffectKind("ANCHOR_EVENT", target=EVENT, params={"offset_days": (int,)}, check=_target_in_same_phase),
     EffectKind("SET_DECISION_MAKER", params={"position_id": (int,)}),
+    # The work starts offset_days after this milestone's actual date, and its first START no longer moves it.
+    EffectKind("SET_WORK_START", params={"offset_days": (int,)}),
     EffectKind("CREATE_LINKED_WORK", params={"work_type_id": (int,)}),
 )
 

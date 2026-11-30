@@ -78,6 +78,7 @@ class Changeset:  # pylint: disable=too-many-instance-attributes
     current_phase_id: Optional[int] = None
     work_completed: bool = False
     work_start: Optional[date] = None
+    work_start_locked: bool = False
     # {phase id: its END's actual date} for the phases this change completes, for the overage gate
     closed_phases: Dict[int, date] = field(default_factory=dict)
     days_moved: int = 0
@@ -383,7 +384,8 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
         phase, start = self.phase, self.milestone
         self.reshaped.add(phase.id)
         if index == 0:
-            self.plan.work_start = start.date
+            if not self.plan.work_start_locked:
+                self.plan.work_start = start.date
         else:
             self._set_previous_end(index - 1, start, days)
         self._follow_deadline(index)
@@ -544,5 +546,6 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
             result.work_reopened = current is not None and all(phase.completed for phase in before.phases)
         if self.plan.work_start != before.work_start:
             result.work_start = self.plan.work_start
+        result.work_start_locked = self.plan.work_start_locked and not before.work_start_locked
         self._effect_changes(result)
         return result

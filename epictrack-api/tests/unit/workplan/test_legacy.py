@@ -160,7 +160,11 @@ TODAY_TO_EFFECTS = [
         "AddEvent", {"event_name": "Last day", "visibility": "SUGGESTED"},
         [("ADD_OCCURRENCE", None, 22, {"offset_days": 25, "visibility": "SUGGESTED"})],
     ),
-    ("LockWorkStartDate", {"start_date_locked": True}, []),
+    ("LockWorkStartDate", {"start_date_locked": True}, [("SET_WORK_START", None, None, {"offset_days": 0})]),
+    (
+        "LockWorkStartDate", {"start_date_locked": True, "start_at": 1},
+        [("SET_WORK_START", None, None, {"offset_days": 1})],
+    ),
     ("SetEventName", {"event_name": "Report", "new_name": "Renamed"}, []),
 ]
 
@@ -204,7 +208,7 @@ def test_actions_change_the_milestones_they_touch():
     events = {event.name: event for _, event in version.events()}
     assert (events["Report"].repeatable, events["Last day"].repeatable) == (True, False)
     assert [name for name, event in events.items() if event.sets_work_start] == ["Decision"]
-    assert notes == ["Test: Review / Decision / Decided: LockWorkStartDate: sets the work start, without its start_at of 1"]
+    assert notes == []
 
 
 def test_a_renamed_phase_is_found_by_its_new_name():

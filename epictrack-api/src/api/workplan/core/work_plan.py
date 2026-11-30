@@ -87,6 +87,8 @@ class WorkPlan:
     milestones: Dict[Key, PlanMilestone]
     calendar: List[PlanCalendarEntry] = field(default_factory=list)
     work_start: Optional[date] = None
+    # A milestone's outcome set the work's start, so the first phase's START no longer moves it.
+    work_start_locked: bool = False
 
     def phase(self, phase_id: int) -> PlanPhase:
         """Return the phase with this id."""
