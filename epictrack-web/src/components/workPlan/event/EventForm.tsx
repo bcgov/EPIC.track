@@ -11,7 +11,14 @@ import * as yup from "yup";
 import { yupResolver } from "@hookform/resolvers/yup";
 import dayjs from "dayjs";
 import { Else, If, Then, When } from "react-if";
-import { Box, FormControlLabel, Grid, TextField, Tooltip } from "@mui/material";
+import {
+  Box,
+  Button,
+  FormControlLabel,
+  Grid,
+  TextField,
+  Tooltip,
+} from "@mui/material";
 import { Palette } from "../../../styles/theme";
 import { ETFormLabel, ETFormLabelWithCharacterLimit } from "../../shared";
 import ControlledSelectV2 from "../../shared/controlledInputComponents/ControlledSelectV2";
@@ -29,11 +36,16 @@ import { EventContext } from "./EventContext";
 import {
   COMMON_ERROR_MESSAGE,
   MIN_WORK_START_DATE,
+  ROLES,
 } from "../../../constants/application-constant";
+import { useAppSelector } from "../../../hooks";
+import { hasPermission } from "../../shared/restricted";
+import { usePhaseEngine } from "./usePhaseEngine";
 import { EVENT_TYPE } from "../phase/type";
 import { OUTCOME_ID } from "./constants";
 import {
   DECISION_MAKER_POSITION_IDS,
+  canChangeRecord,
   dateLabels,
   defaultAnticipatedDate,
   eventInputs,
@@ -110,6 +122,9 @@ const EventForm = ({
     useState<boolean>(false);
   const [lockDialogError, setLockDialogError] = useState<string>("");
   const [overageActSectionId, setOverageActSectionId] = useState<number>();
+  const [correcting, setCorrecting] = useState(false);
+  const { roles } = useAppSelector((state) => state.user.userDetail);
+  const phaseEngine = usePhaseEngine();
   const [overageInterruptionKindId, setOverageInterruptionKindId] =
     useState<number>();
   const [overageReason, setOverageReason] = useState("");
@@ -801,7 +816,7 @@ const EventForm = ({
               <ETFormLabel>{actualDateLabel}</ETFormLabel>
               <ControlledDatePicker
                 name="actual_date"
-                disabled={isFormFieldsLocked}
+                disabled={isFormFieldsLocked && !correcting}
                 defaultValue={
                   event?.actual_date ? dayjs(event?.actual_date).format() : ""
                 }
@@ -819,6 +834,26 @@ const EventForm = ({
                 }}
               />
             </Grid>
+            <When
+              condition={
+                !correcting &&
+                canChangeRecord(
+                  event,
+                  phaseEngine,
+                  hasPermission({ roles, allowed: [ROLES.EXTENDED_EDIT] }),
+                )
+              }
+            >
+              <Grid item xs={12}>
+                <Button
+                  variant="text"
+                  data-cy="correct-dates"
+                  onClick={() => setCorrecting(true)}
+                >
+                  Correct the recorded dates
+                </Button>
+              </Grid>
+            </When>
             <When condition={showDatePushWarning}>
               <Grid item xs={12}>
                 <WarningBox
@@ -846,6 +881,7 @@ const EventForm = ({
               <Then>
                 <ExtensionInput
                   isFormFieldsLocked={isFormFieldsLocked}
+                  daysLocked={isFormFieldsLocked && !correcting}
                   onChangeDay={eventDateCheck}
                   configuration={selectedConfiguration}
                   kindRequired={requiresInterruptionKind(

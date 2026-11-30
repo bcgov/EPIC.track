@@ -12,6 +12,8 @@ import EventConfiguration from "../../../../models/eventConfiguration";
 
 interface ExtensionInputProps {
   isFormFieldsLocked: boolean;
+  /** A correction unlocks a dated extension's days. */
+  daysLocked?: boolean;
   onChangeDay: () => void;
   configuration?: EventConfiguration | null;
   kindRequired?: boolean;
@@ -73,7 +75,7 @@ const ExtensionInput = (props: ExtensionInputProps) => {
         <ETFormLabel required>Number of Days</ETFormLabel>
         <TextField
           fullWidth
-          disabled={props.isFormFieldsLocked}
+          disabled={props.daysLocked ?? props.isFormFieldsLocked}
           helperText={errors?.number_of_days?.message?.toString()}
           error={!!errors?.number_of_days?.message}
           type="number"
@@ -89,7 +91,7 @@ const ExtensionInput = (props: ExtensionInputProps) => {
         <ETFormLabel required>End Date</ETFormLabel>
         <ControlledDatePicker
           name="phase_end_date"
-          disabled={props.isFormFieldsLocked}
+          disabled={props.daysLocked ?? props.isFormFieldsLocked}
           datePickerProps={{
             onDateChange: (event: any, defaultOnChange: any) => {
               const dateValue = event?.$d ?? event; // depends on date picker format

@@ -13,6 +13,7 @@ import { EventCategory, EventRole, EventType } from "../ids";
 import {
   DECISION_MAKER_POSITION_IDS,
   calendarIconKey,
+  canChangeRecord,
   canDeleteRow,
   compareEventRows,
   dateLabels,
@@ -177,6 +178,18 @@ describe("event rules", () => {
     ]);
     expect(kindsFor(kinds, null)).to.deep.equal([]);
     expect(extensionKinds(kinds)).to.deep.equal([kinds[0]]);
+  });
+
+  it("lets an extended_edit user change a dated milestone under v2 only", () => {
+    const dated = {
+      ...milestone(config()),
+      actual_date: "2026-04-02T07:00:00.000Z",
+    } as MilestoneEvent;
+    expect(canChangeRecord(dated, "v2", true)).to.equal(true);
+    expect(canChangeRecord(dated, "v1", true)).to.equal(false);
+    expect(canChangeRecord(dated, undefined, true)).to.equal(false);
+    expect(canChangeRecord(dated, "v2", false)).to.equal(false);
+    expect(canChangeRecord(milestone(config()), "v2", true)).to.equal(false);
   });
 
   it("lets the running suspension's estimate be revised", () => {

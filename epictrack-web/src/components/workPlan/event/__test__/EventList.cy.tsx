@@ -14,6 +14,7 @@ import { responsibilityService } from "../../../../services/responsibilityServic
 import { taskTemplatesApi } from "api/taskTemplates";
 import { store } from "../../../../store";
 import { COMMON_ERROR_MESSAGE } from "constants/application-constant";
+import { userDetails } from "services/userService/userSlice";
 
 const selectedWorkPhase = {
   work_phase: {
@@ -1372,5 +1373,94 @@ describe("EventList", { retries: 2 }, () => {
       cy.contains("button", "Cancel").click({ force: true });
     });
     cy.contains('[role="dialog"]', "Task Template").should("exist");
+  });
+});
+
+describe("EventList with a dated milestone", () => {
+  const original = store.getState().user.userDetail;
+  const dated = {
+    id: 909,
+    name: "Dated Optional",
+    anticipated_date: "2026-03-12T00:00:00.000Z",
+    actual_date: "2026-03-12T00:00:00.000Z",
+    event_configuration_id: 9,
+    event_configuration: {
+      id: 9,
+      name: "Dated Optional",
+      event_category_id: 1,
+      event_type_id: 1,
+      multiple_days: false,
+      visibility: "OPTIONAL",
+      event_position: "INTERMEDIATE",
+      work_phase_id: 12,
+    },
+  };
+
+  beforeEach(() => {
+    cy.stub(tasksApi, "listForPhase").resolves([]);
+    cy.stub(eventsApi, "listForPhase").resolves([dated] as any);
+    cy.stub(eventsApi, "get").resolves(dated as any);
+    cy.stub(eventsApi, "listActSections").resolves([]);
+    cy.stub(workPhasesApi, "getTemplateUploadStatus").resolves({
+      template_available: false,
+      task_added: false,
+    });
+    cy.stub(workPhasesApi, "getInfo").resolves(undefined);
+    cy.stub(responsibilityService, "getResponsibilities").resolves({
+      status: 200,
+      data: [],
+    } as any);
+    store.dispatch(userDetails({ ...original, roles: ["extended_edit"] }));
+  });
+  afterEach(() => {
+    store.dispatch(userDetails(original));
+  });
+
+  const openDated = () => {
+    cy.mount(
+      <Router>
+        <WorkplanContext.Provider
+          value={{
+            ...initialWorkPlanContext,
+            team: [
+              {
+                is_active: true,
+                staff_id: 10,
+                staff: { email: original.email, full_name: "Active User" },
+              },
+            ] as any,
+            work: {
+              id: 101,
+              title: "Bridge Work",
+              current_work_phase_id: 12,
+              project: { name: "Bridge Project" },
+            } as any,
+            workPhases: [selectedWorkPhase],
+            selectedWorkPhase,
+            setSelectedWorkPhase: cy.stub(),
+            setWork: cy.stub(),
+            setWorkPhases: cy.stub(),
+          }}
+        >
+          <EventProvider>
+            <EventList />
+          </EventProvider>
+        </WorkplanContext.Provider>
+      </Router>,
+    );
+    cy.contains("Dated Optional").click({ force: true });
+  };
+
+  it("lets an extended_edit user delete it under v2", () => {
+    cy.stub(eventsApi, "getPhaseEngine").resolves("v2");
+    openDated();
+    cy.contains("button", "Delete").should("be.enabled").click({ force: true });
+    cy.contains('[role="dialog"]', "re-planned").should("exist");
+  });
+
+  it("keeps it locked under v1", () => {
+    cy.stub(eventsApi, "getPhaseEngine").resolves("v1");
+    openDated();
+    cy.contains("button", "Delete").should("be.disabled");
   });
 });

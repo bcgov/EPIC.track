@@ -18,6 +18,7 @@ import { TemplateStatus } from "models/work";
 import { ListType } from "models/code";
 import { setLoadingState } from "services/loadingService";
 import {
+  canChangeRecord,
   canDeleteRow,
   compareEventRows,
   eventsApi,
@@ -41,7 +42,12 @@ import { showConfetti } from "styles/uiStateSlice";
 import { useAppDispatch, useAppSelector } from "../../../hooks";
 import { getErrorMessage } from "../../../utils/axiosUtils";
 import { dateUtils } from "../../../utils";
-import { COMMON_ERROR_MESSAGE } from "../../../constants/application-constant";
+import {
+  COMMON_ERROR_MESSAGE,
+  ROLES,
+} from "../../../constants/application-constant";
+import { hasPermission } from "../../shared/restricted";
+import { usePhaseEngine } from "./usePhaseEngine";
 import TaskForm from "../task/TaskForm";
 import ImportTaskEvent from "../task/ImportTaskEvent";
 import { IconProps } from "../../icons/type";
@@ -88,7 +94,8 @@ const EventList = () => {
     work,
     workPhases,
   } = useContext(WorkplanContext);
-  const { email } = useAppSelector((state) => state.user.userDetail);
+  const { email, roles } = useAppSelector((state) => state.user.userDetail);
+  const phaseEngine = usePhaseEngine();
   const userIsActiveTeamMember = useMemo(
     () =>
       team.some((member) => member.staff.email === email && member.is_active),
@@ -106,6 +113,12 @@ const EventList = () => {
   const isEventFormFieldLocked = useMemo(() => {
     return !!milestoneEvent?.actual_date;
   }, [milestoneEvent]);
+
+  const canDeleteDated = canChangeRecord(
+    milestoneEvent,
+    phaseEngine,
+    hasPermission({ roles, allowed: [ROLES.EXTENDED_EDIT] }),
+  );
 
   useEffect(() => setEvents([]), [selectedWorkPhase?.work_phase.id]);
 
@@ -656,7 +669,7 @@ const EventList = () => {
             sx={{
               border: `2px solid ${Palette.white}`,
             }}
-            disabled={isEventFormFieldLocked}
+            disabled={isEventFormFieldLocked && !canDeleteDated}
             onClick={() => setShowDeleteDialog(true)}
           >
             Delete
@@ -879,7 +892,11 @@ const EventList = () => {
       <TrackDialog
         open={showDeleteDialog}
         dialogTitle="Delete"
-        dialogContentText="Are you sure you want to delete this?"
+        dialogContentText={
+          isEventFormFieldLocked
+            ? "This milestone has an actual date, so the dates it counted for, such as the phase's deadline, are re-planned. Are you sure you want to delete it?"
+            : "Are you sure you want to delete this?"
+        }
         okButtonText="Yes"
         cancelButtonText="No"
         isActionsRequired

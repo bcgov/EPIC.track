@@ -18,7 +18,8 @@ from unittest.mock import patch
 
 import pytest
 
-from api.models import CalendarEvent, Event, WorkCalendarEvent, WorkPhase, Work
+from api.models import CalendarEvent, Event, EventConfiguration, WorkCalendarEvent, WorkPhase, Work
+from api.models.event_category import EventCategoryEnum
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from tests.unit.workplan.work_plan_api import boundary, events, first_work, first_work_with, phases
 
@@ -150,3 +151,43 @@ def test_calendar_entries_follow_their_milestone(client, auth_header, session):
     assert saved.status_code == HTTPStatus.OK, saved.json
     session.expire_all()
     assert session.get(CalendarEvent, entry_id).anticipated_date == expected
+
+
+def _repeatable_with_child(work_phases):
+    """A phase's OPTIONAL top-level milestone that has a child milestone, and the phase."""
+    for phase in work_phases:
+        for configuration in EventConfiguration.query.filter_by(
+                work_phase_id=phase.id, is_active=True, visibility=EventTemplateVisibilityEnum.OPTIONAL,
+                anchor_configuration_id=None, event_position=EventPositionEnum.INTERMEDIATE):
+            if EventConfiguration.query.filter(
+                    EventConfiguration.anchor_configuration_id == configuration.id, EventConfiguration.is_active,
+                    EventConfiguration.event_category_id != EventCategoryEnum.CALENDAR.value).first():
+                return phase, configuration
+    return None
+
+
+@pytest.mark.usefixtures("v2")
+def test_a_repeated_milestone_s_children_follow_their_own_parent(client, auth_header, session):
+    """With a milestone added twice, moving the second moves its children, not the first one's."""
+    _, (phase, configuration) = first_work_with(client, auth_header, session, _repeatable_with_child)
+    start = boundary(phase, EventPositionEnum.START).anticipated_date
+    added = []
+    for day in (start + timedelta(days=2), start + timedelta(days=3)):
+        request = {"name": configuration.name, "event_configuration_id": configuration.id,
+                   "anticipated_date": day.isoformat(), "number_of_days": configuration.number_of_days or 0}
+        session.expunge_all()
+        response = client.post(f"/api/v1/milestones/workphases/{phase.id}/events", json=request, headers=auth_header)
+        assert response.status_code == HTTPStatus.CREATED, response.json
+        added.append(response.json["id"])
+    children = {parent: [e.id for e in Event.query.filter_by(source_event_id=parent)] for parent in added}
+    before = {child: session.get(Event, child).anticipated_date for ids in children.values() for child in ids}
+    second = session.get(Event, added[1])
+
+    saved = _save(client, auth_header, session, second, anticipated=second.anticipated_date + timedelta(days=2))
+
+    assert saved.status_code == HTTPStatus.OK, saved.json
+    session.expire_all()
+    assert {c: session.get(Event, c).anticipated_date - before[c] for c in children[added[0]]} == {
+        c: timedelta() for c in children[added[0]]}
+    assert {c: session.get(Event, c).anticipated_date - before[c] for c in children[added[1]]} == {
+        c: timedelta(days=2) for c in children[added[1]]}
