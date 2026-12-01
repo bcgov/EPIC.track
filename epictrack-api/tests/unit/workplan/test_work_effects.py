@@ -97,6 +97,8 @@ def _issues(planned):
     ("SetFederalInvolvement", {"federal_involvement_id": 2},
      [("SET_FEDERAL_INVOLVEMENT", None, None, None, None, {"federal_involvement_id": 2})]),
     ("CreateWork", {"work_type": 5}, [("CREATE_LINKED_WORK", None, None, None, None, {"work_type_id": 5})]),
+    ("LockWorkStartDate", {"start_date_locked": True, "start_at": 1},
+     [("SET_WORK_START", None, None, None, None, {"offset_days": 1})]),
     ("SetEventDate", {**THIS_TYPE, "phase_name": "Early", "event_name": "Notice", "start_at": 3},
      [("ANCHOR_EVENT", None, 12, None, None, {"offset_days": 3})]),
     ("AddEvent", [{**THIS_TYPE, "phase_name": "Early", "event_name": "Notice", "start_at": "2"}],
@@ -341,6 +343,8 @@ def test_a_flag_the_work_s_own_actions_decide_isn_t_rewritten(client, auth_heade
     for lock in locks:
         lock.is_active = False
     backfill_work(work.id)
+    # The first run deletes the lock's effect, and a deleted row's history is written by the next flush.
+    session.flush()
     session.flush()
     before = _snapshot(session, work)
 

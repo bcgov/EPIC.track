@@ -113,6 +113,7 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
         return WorkPlan(
             work_id=work_id, current_phase_id=work.current_work_phase_id, phases=list(plan_phases.values()),
             milestones=milestones, calendar=calendar, work_start=work.start_date.date(),
+            work_start_locked=bool(work.start_date_locked),
         )
 
     @staticmethod

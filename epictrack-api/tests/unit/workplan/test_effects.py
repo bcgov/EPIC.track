@@ -18,7 +18,7 @@ from api.workplan.core import template as tpl
 from api.workplan.core.change import Addition, ChangeRefusedError, ChangeRequest, plan_change
 from api.workplan.core.effects import PhaseToAdd, PlanEffect
 from api.workplan.rules.eao import default_day_basis
-from tests.unit.workplan.test_change import LATER, _actual, _day, _milestone, _planned, _work
+from tests.unit.workplan.test_change import LATER, _actual, _change, _day, _milestone, _planned, _work
 
 
 def _plan():
@@ -145,6 +145,19 @@ def test_an_interregnum_makes_the_legislated_phase_after_it_count_from_day_zero(
 
     assert changes.added_phases[0]["day_basis"] == tpl.DAY_ONE
     assert changes.phases[3]["day_basis"] == tpl.DAY_ZERO
+
+
+def test_setting_the_work_start_locks_it_against_the_first_start():
+    """The work starts offset_days after the milestone's date, and moving the first START then leaves it alone."""
+    changes = _record(_plan(), 22, 20, PlanEffect("SET_WORK_START", params={"offset_days": 1}))
+    unlocked, locked = _plan(), _plan()
+    locked.work_start_locked = True
+
+    moved, held = _change(unlocked, 11, 3), _change(locked, 11, 3)
+
+    assert (changes.work_start, changes.work_start_locked) == (_day(21), True)
+    assert (moved.work_start, held.work_start, held.work_start_locked) == (_day(3), None, False)
+    assert _planned(held) == _planned(moved)
 
 
 def test_an_added_phase_counts_its_days_by_its_own_basis():
