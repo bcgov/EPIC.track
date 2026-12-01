@@ -28,6 +28,7 @@ ADD_PHASES = "ADD_PHASES"
 ADD_OCCURRENCE = "ADD_OCCURRENCE"
 ANCHOR_EVENT = "ANCHOR_EVENT"
 SET_WORK_STATE = "SET_WORK_STATE"
+SET_WORK_START = "SET_WORK_START"
 MANDATORY = "MANDATORY"
 # Work states that end the phase at the milestone that sets them.
 PHASE_ENDING_STATES = ("TERMINATED", "WITHDRAWN")
@@ -82,7 +83,7 @@ class OutcomeEffects:  # pylint: disable=too-many-instance-attributes,too-few-pu
         handlers = {
             END_PHASE_HERE: self._end_phase_here, SKIP_EVENTS: self._skip_events, SKIP_PHASES: self._skip_phases,
             ADD_PHASES: self._add_phase, ADD_OCCURRENCE: self._add_occurrence, ANCHOR_EVENT: self._anchor_event,
-            SET_WORK_STATE: self._set_work_state,
+            SET_WORK_STATE: self._set_work_state, SET_WORK_START: self._set_work_start,
         }
         for effect in self.request.effects:
             handler = handlers.get(effect.kind)
@@ -111,6 +112,13 @@ class OutcomeEffects:  # pylint: disable=too-many-instance-attributes,too-few-pu
     def _set_work_state(self, effect: PlanEffect):
         if effect.params.get("work_state") in PHASE_ENDING_STATES:
             self._end_phase_here(PlanEffect(END_PHASE_HERE))
+
+    def _set_work_start(self, effect: PlanEffect):
+        """The work starts from this milestone's date, and from then its first phase's START doesn't move it."""
+        if self.milestone.actual is None:
+            return
+        self.plan.work_start = self.milestone.actual + timedelta(days=effect.params.get("offset_days", 0))
+        self.plan.work_start_locked = True
 
     def _end_phase_here(self, effect: PlanEffect):
         """The target, or this milestone, becomes the phase's END, and every planned milestone after it goes."""
