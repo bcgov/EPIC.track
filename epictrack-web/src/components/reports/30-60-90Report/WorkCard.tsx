@@ -229,10 +229,8 @@ export default function WorkCard({
             )}
           </Detail>
           <Detail label="Issues">
-            {/* Like the PDF, only issues with a recent approved update */}
-            {issues.length === 0 && (
-              <Muted>No recent high-profile issues</Muted>
-            )}
+            {/* Like the PDF, only open issues with an approved update */}
+            {issues.length === 0 && <Muted>No open high-profile issues</Muted>}
             <Stack spacing={1.5}>
               {issues.map((issue) => {
                 return (

@@ -137,8 +137,8 @@ describe("30-60-90 Report", () => {
     generate();
 
     card(referral.projectName).should("contain.text", "Updated 15 days ago");
-    // The oldest of its status and listed issues: Window Edge, 11 Nov
-    card(issue.projectName).should("contain.text", "Updated 29 days ago");
+    // The oldest of its status and listed issues: Old Concern, 1 Oct
+    card(issue.projectName).should("contain.text", "Updated 70 days ago");
     card(milestone.projectName).should("contain.text", "Needs status");
   });
 
@@ -182,16 +182,21 @@ describe("30-60-90 Report", () => {
             .parent()
             .find('[role="img"]')
             .should("have.attr", "aria-label", "Staleness: good");
+          cy.contains("Old Concern")
+            .parent()
+            .find('[role="img"]')
+            .should("have.attr", "aria-label", "Staleness: critical");
         })
         .should("contain.text", "Updated 20 Nov 2026")
         .and("contain.text", "Approved update")
         .and("contain.text", "Updated 08 Dec 2026")
-        // The PDF's rule: an approved update from the last 29 days, and unresolved
+        // The PDF's rule: open, with an approved update however old (TRACK-842)
+        .and("contain.text", "Updated 01 Oct 2026")
+        // ...up to calendar day 93. Unlike the card, the PDF stops at 00:00 UTC
+        // on day 93 and leaves "Last Report Day" off (report-date follow-up)
+        .and("contain.text", "Last Report Day")
+        .and("not.contain.text", "After Report")
         .and("not.contain.text", "Awaiting Approval")
-        .and("not.contain.text", "Old Concern")
-        // The window's edge: 29 days before is in, 30 days is out
-        .and("contain.text", "Window Edge")
-        .and("not.contain.text", "Past Window")
         .and("not.contain.text", "Resolved Matter");
     });
 
@@ -199,7 +204,7 @@ describe("30-60-90 Report", () => {
     card(referral.projectName).within(() => {
       cy.contains("dt", "Issues")
         .next()
-        .should("have.text", "No recent high-profile issues");
+        .should("have.text", "No open high-profile issues");
       cy.contains("dt", "Decision Information")
         .next()
         .should("have.text", "Referral notes");

@@ -111,6 +111,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
             db.session.execute(
                 select(WorkIssues.work_id).where(
                     WorkIssues.is_active.is_(True),
+                    WorkIssues.is_deleted.is_(False),
                     WorkIssues.is_high_priority.is_(True),
                     WorkIssues.is_resolved.is_(False)
                 )
@@ -125,7 +126,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
         max_date = report_date + timedelta(days=93)
         next_pecp_query = self._get_next_pcp_query(report_date, max_date)
         valid_event_ids = self._get_valid_event_ids(report_date, include_first_phase)
-        work_issue_work_ids = self._get_valid_work_issue_work_ids(report_date)
+        work_issue_work_ids = self._get_valid_work_issue_work_ids()
         latest_status_updates = self._get_latest_status_update_query()
         sh_project_name = aliased(SpecialField)
 
@@ -419,18 +420,18 @@ class ThirtySixtyNinetyReport(ReportFactory):
         )
         return next_pecp_query
 
-    def _get_valid_work_issue_work_ids(self, report_date):
-        """Find and return set of valid work ids that have a high priority work issue"""
-        start_date = report_date + timedelta(days=-29)
-        end_date = report_date + timedelta(days=119)
+    def _get_valid_work_issue_work_ids(self):
+        """Find the works with an open high profile issue that has an approved update, however old"""
         work_ids = (
             db.session.query(WorkIssues.work_id)
             .join(WorkIssueUpdates.work_issue)
             .filter(
+                WorkIssues.is_active.is_(True),
+                WorkIssues.is_deleted.is_(False),
+                WorkIssues.is_high_priority.is_(True),
+                WorkIssues.is_resolved.is_(False),
                 WorkIssueUpdates.is_approved.is_(True),
                 WorkIssueUpdates.posted_date.isnot(None),
-                WorkIssueUpdates.posted_date.between(start_date.date(), end_date.date()),
-                WorkIssues.work_id.in_(self.high_profile_work_issue_work_ids)
             )
         )
         return [wid for (wid,) in work_ids.distinct().all()] or [-1]
@@ -726,12 +727,12 @@ class ThirtySixtyNinetyReport(ReportFactory):
         return "work_issue"
 
     def _handle_work_issue_items(self, resolved_events: list, event: dict, work_id: int):
-        """Add separate item for each work_issue in event"""
+        """Add an item for each open high profile issue with an approved update, however old"""
         work_issues = event.get("work_issues", [])
         if not work_issues or work_id not in self.high_profile_work_issue_work_ids:
             return
-        start_date = self.report_date + timedelta(days=-29)
-        end_date = self.report_date + timedelta(days=119)
+        # An issue can lead its work, which goes in no section past the report's last day
+        last_day = self.report_date + timedelta(days=93)
 
         for work_issue in work_issues:
             latest_update = work_issue.get("latest_update")
@@ -751,7 +752,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
                 not work_issue.get("is_resolved", True)
                 and work_issue.get("is_active", False)
                 and work_issue.get("is_high_priority", False)
-                and start_date <= posted_date <= end_date
+                and posted_date <= last_day
             ):
                 # Add this work issue separately
                 work_issue_event = copy.deepcopy(event)

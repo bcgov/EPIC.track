@@ -269,7 +269,7 @@ export const MOCK_306090_WORKS = {
       ),
       // Not listed: all its updates are unapproved
       issue(2, "Awaiting Approval", { staleness: null }),
-      // Not listed: its latest approved update is more than 29 days old
+      // Listed, however old its latest approved update
       issue(
         4,
         "Old Concern",
@@ -282,17 +282,17 @@ export const MOCK_306090_WORKS = {
         approvedUpdate(5, "2026-12-01T08:00:00+00:00", "Resolved update"),
         { is_resolved: true },
       ),
-      // Listed: exactly 29 days before the report date
+      // On a back-dated report, the card lists updates after the report date
+      // up to calendar day 93 (13 Mar 2027), and not past it
       issue(
         6,
-        "Window Edge",
-        approvedUpdate(6, "2026-11-11T08:00:00+00:00", "Edge update"),
+        "Last Report Day",
+        approvedUpdate(6, "2027-03-13T12:00:00+00:00", "Last day update"),
       ),
-      // Not listed: 30 days before the report date
       issue(
         7,
-        "Past Window",
-        approvedUpdate(7, "2026-11-10T08:00:00+00:00", "Past update"),
+        "After Report",
+        approvedUpdate(7, "2027-03-14T12:00:00+00:00", "Too late update"),
       ),
     ],
   },
