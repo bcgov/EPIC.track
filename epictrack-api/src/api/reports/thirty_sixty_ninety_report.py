@@ -43,7 +43,7 @@ from api.utils.enums import StalenessEnum
 from api.utils.util import process_data
 from api.utils.draftjs_extractor import draftjs_extractor
 
-from .event_rules import thirty_sixty_ninety_decisions, thirty_sixty_ninety_referrals
+from .event_rules import DELEGATIONS, thirty_sixty_ninety_decisions, thirty_sixty_ninety_referrals
 from .report_factory import ReportFactory
 
 
@@ -495,7 +495,8 @@ class ThirtySixtyNinetyReport(ReportFactory):
                 and_(
                     Work.is_high_priority.is_(True),
                     Event.high_priority.is_(True),
-                    EventConfiguration.event_category_id.not_in([EventCategoryEnum.CALENDAR.value, EventCategoryEnum.FINANCE.value])
+                    EventConfiguration.event_category_id.not_in([EventCategoryEnum.CALENDAR.value, EventCategoryEnum.FINANCE.value]),
+                    EventConfiguration.name.notin_(DELEGATIONS),
                 ),
                 thirty_sixty_ninety_referrals()
             )

@@ -668,7 +668,7 @@ class TestThirtySixtyNinetyReportGetEventDateSource:
 
 
 def _add_event(work, work_phase, event_type_id, category_id, anticipated_date, actual_date=None, name=None,
-               deleted=False):
+               deleted=False, high_priority=False):
     """Add an event, with a configuration of its own, to the work phase."""
     configuration = EventConfiguration(
         name=name or f"Event type {event_type_id}",
@@ -688,10 +688,11 @@ def _add_event(work, work_phase, event_type_id, category_id, anticipated_date, a
         event_configuration_id=configuration.id,
         is_active=not deleted,
         is_deleted=deleted,
+        high_priority=high_priority,
     ).flush()
 
 
-def _work_phase(work, report_date):
+def _work_phase(work, report_date, is_active=True, is_deleted=False):
     """Add a non-intake work phase that spans the report date."""
     return WorkPhase(
         work_id=work.id,
@@ -700,6 +701,8 @@ def _work_phase(work, report_date):
         start_date=report_date - timedelta(days=200),
         end_date=report_date + timedelta(days=200),
         sort_order=1,
+        is_active=is_active,
+        is_deleted=is_deleted,
     ).flush()
 
 
@@ -787,6 +790,30 @@ class TestThirtySixtyNinetyReportDeletedEvents:
 
             assert deleted_decision.id not in valid_event_ids
 
+    def test_events_in_deleted_or_inactive_phases_are_not_selected(self, app, db):
+        """Decisions in a deleted phase or an inactive phase are left out."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            report_date = datetime(2025, 12, 15, tzinfo=utc)
+            work = factory_work_model()
+            decisions = {}
+            for phase, flags in {
+                "live": {},
+                "deleted": {"is_deleted": True},
+                "inactive": {"is_active": False},
+            }.items():
+                decisions[phase] = _add_event(
+                    work, _work_phase(work, report_date, **flags), EventTypeEnum.CEAO_DECISION.value,
+                    EventCategoryEnum.DECISION.value, report_date + timedelta(days=10),
+                )
+
+            report = ThirtySixtyNinetyReport(filters=None, color_intensity=50)
+            valid_event_ids = report._get_valid_event_ids(report_date, include_first_phase=False)
+
+            assert decisions["live"].id in valid_event_ids
+            assert decisions["deleted"].id not in valid_event_ids
+            assert decisions["inactive"].id not in valid_event_ids
+
     def test_next_pcp_skips_deleted_pcp(self, app, db):
         """The next comment period is the earliest one that isn't deleted."""
         with app.app_context():
@@ -867,6 +894,31 @@ class TestThirtySixtyNinetyReportDecisionSteps:
             assert overdue_delegation.id not in valid_event_ids
             assert delegation.id not in valid_event_ids
             assert overdue_decision.id in valid_event_ids
+
+    def test_high_profile_delegation_is_left_out(self, app, db):
+        """A delegation flagged high priority on a high priority work stays off; other flagged milestones show."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            report_date = datetime(2025, 12, 15, tzinfo=utc)
+            work = factory_work_model()
+            work.is_high_priority = True
+            db.session.flush()
+            work_phase = _work_phase(work, report_date)
+            delegation = _add_event(
+                work, work_phase, EventTypeEnum.MINISTER_DECISION.value, EventCategoryEnum.DECISION.value,
+                report_date + timedelta(days=10), name="Delegation of PN Decision", high_priority=True,
+            )
+            order_type_id = 4  # The Milestone category's "Order" type
+            milestone = _add_event(
+                work, work_phase, order_type_id, EventCategoryEnum.MILESTONE.value,
+                report_date + timedelta(days=10), high_priority=True,
+            )
+
+            report = ThirtySixtyNinetyReport(filters=None, color_intensity=50)
+            valid_event_ids = report._get_valid_event_ids(report_date, include_first_phase=False)
+
+            assert delegation.id not in valid_event_ids
+            assert milestone.id in valid_event_ids
 
     def test_choice_does_not_depend_on_row_order(self, app, db):
         """Unmade referral first, then the earliest unmade decision, then the latest one made, in any row order."""
