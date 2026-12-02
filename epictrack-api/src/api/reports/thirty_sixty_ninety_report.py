@@ -395,6 +395,8 @@ class ThirtySixtyNinetyReport(ReportFactory):
                 ).label("min_pcp_date"),
             )
             .filter(
+                Event.is_active.is_(True),
+                Event.is_deleted.is_(False),
                 func.coalesce(Event.actual_date, Event.anticipated_date).between(
                     start_date.date(), end_date.date()
                 ),
@@ -417,6 +419,8 @@ class ThirtySixtyNinetyReport(ReportFactory):
                 ),
             )
             .filter(
+                Event.is_active.is_(True),
+                Event.is_deleted.is_(False),
                 Event.event_configuration_id.in_(self.pecp_configuration_ids),
             )
             .subquery()
@@ -443,6 +447,8 @@ class ThirtySixtyNinetyReport(ReportFactory):
         """Subquery to get referral events that have an anticipated date, but no actual (eg. Referral has not yet been made)"""
         return db.session.query(Event.id).filter(
             Event.work_id == Work.id,
+            Event.is_active.is_(True),
+            Event.is_deleted.is_(False),
             Event.event_configuration.has(event_type_id=EventTypeEnum.REFERRAL.value),
             Event.actual_date.is_(None)
         ).correlate(Work).exists()
@@ -494,7 +500,12 @@ class ThirtySixtyNinetyReport(ReportFactory):
             )
         )
 
-        work_phase_filters = [EventConfiguration.work_phase_id == WorkPhase.id, WorkPhase.visibility == PhaseVisibilityEnum.REGULAR.value]
+        work_phase_filters = [
+            EventConfiguration.work_phase_id == WorkPhase.id,
+            WorkPhase.visibility == PhaseVisibilityEnum.REGULAR.value,
+            WorkPhase.is_active.is_(True),
+            WorkPhase.is_deleted.is_(False),
+        ]
         if not include_first_phase:
             work_phase_filters.append(not_(WorkPhase.is_intake))
 
@@ -503,11 +514,15 @@ class ThirtySixtyNinetyReport(ReportFactory):
             .join(EventConfiguration, Event.event_configuration)
             .join(Work, Event.work)
             .join(WorkPhase, and_(*work_phase_filters))
-            .filter(or_(
-                minister_decision_late,
-                decision_pending_referral_made,
-                relevant_events
-            ))
+            .filter(
+                Event.is_active.is_(True),
+                Event.is_deleted.is_(False),
+                or_(
+                    minister_decision_late,
+                    decision_pending_referral_made,
+                    relevant_events
+                ),
+            )
         )
 
         return [e.id for e in valid_events.all()] or [-1]
