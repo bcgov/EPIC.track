@@ -77,6 +77,7 @@ describe("30-60-90 Report", () => {
       .and("contain.text", referral.projectName)
       .and("contain.text", decision.projectName)
       .and("contain.text", issue.projectName);
+    section("30").contains("3 works").should("have.css", "font-weight", "700");
     section("60")
       .should("contain.text", "10 Jan 2027 – 08 Feb 2027")
       .and("contain.text", "1 work")
