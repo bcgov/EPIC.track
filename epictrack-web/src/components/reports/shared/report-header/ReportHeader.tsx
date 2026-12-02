@@ -96,6 +96,7 @@ const ReportHeader = ({ ...props }) => {
             variant="contained"
             type="submit"
             onClick={() => validateDate(props.fetchReportData)}
+            disabled={Boolean(props.loading)}
             sx={{ float: "right" }}
             endIcon={<GenerateIcon />}
           >
