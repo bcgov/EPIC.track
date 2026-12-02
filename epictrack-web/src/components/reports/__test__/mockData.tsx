@@ -155,6 +155,8 @@ type ThirtySixtyNinetyWork = {
   eventTypeId: number | null;
   eventDate: string;
   issues?: object[];
+  // Fields that differ from the defaults below
+  fields?: Record<string, unknown>;
 };
 
 function thirtySixtyNinetyGroup(work: ThirtySixtyNinetyWork) {
@@ -186,12 +188,18 @@ function thirtySixtyNinetyGroup(work: ThirtySixtyNinetyWork) {
         work_report_title: "Project Notification",
         work_short_description: `${work.projectName} description`,
         work_status_text: `${work.projectName} status`,
+        ...work.fields,
       },
     ],
   };
 }
 
-function issue(id: number, title: string, latestUpdate: object) {
+function issue(
+  id: number,
+  title: string,
+  latestUpdate: object,
+  fields: Record<string, unknown> = {},
+) {
   return {
     expected_resolution_date: "2027-03-01T08:00:00+00:00",
     id,
@@ -202,8 +210,23 @@ function issue(id: number, title: string, latestUpdate: object) {
     start_date: "2026-06-18T07:00:00+00:00",
     title,
     work_id: 103,
+    ...fields,
   };
 }
+
+const approvedUpdate = (
+  id: number,
+  postedDate: string,
+  description: string,
+) => ({
+  description,
+  id: id * 10,
+  is_active: true,
+  is_approved: true,
+  posted_date: postedDate,
+  staleness: "GOOD",
+  work_issue_id: id,
+});
 
 export const MOCK_306090_WORKS = {
   referral: {
@@ -213,6 +236,7 @@ export const MOCK_306090_WORKS = {
     eventType: "decision_referral",
     eventTypeId: 5,
     eventDate: "2026-12-04T08:00:00Z",
+    fields: { decision_information: "Referral notes" },
   },
   decision: {
     workId: 102,
@@ -220,7 +244,9 @@ export const MOCK_306090_WORKS = {
     eventTitle: "Amendment Decision",
     eventType: "decision_referral",
     eventTypeId: 15,
-    eventDate: "2026-12-18T08:00:00Z",
+    // Made before the report date, so it has an actual date and isn't overdue
+    eventDate: "2026-12-08T08:00:00Z",
+    fields: { actual_date: gmt("2026-12-08T08:00:00Z") },
   },
   issue: {
     workId: 103,
@@ -229,18 +255,45 @@ export const MOCK_306090_WORKS = {
     eventType: "work_issue",
     eventTypeId: null,
     eventDate: "2026-11-20T08:00:00Z",
+    // The API sends every active high-profile issue; the PDF lists only some
     issues: [
-      issue(1, "Dispute Resolution", {
-        description: "Approved update",
-        id: 11,
-        is_active: true,
-        is_approved: true,
-        posted_date: "2026-11-20T08:00:00+00:00",
-        staleness: "GOOD",
-        work_issue_id: 1,
-      }),
-      // An issue whose updates are all unapproved
+      issue(
+        1,
+        "Dispute Resolution",
+        approvedUpdate(1, "2026-11-20T08:00:00+00:00", "Approved update"),
+      ),
+      issue(
+        3,
+        "Fresh Update",
+        approvedUpdate(3, "2026-12-08T08:00:00+00:00", "Recent update"),
+      ),
+      // Not listed: all its updates are unapproved
       issue(2, "Awaiting Approval", { staleness: null }),
+      // Not listed: its latest approved update is more than 29 days old
+      issue(
+        4,
+        "Old Concern",
+        approvedUpdate(4, "2026-10-01T07:00:00+00:00", "Old update"),
+      ),
+      // Not listed: resolved
+      issue(
+        5,
+        "Resolved Matter",
+        approvedUpdate(5, "2026-12-01T08:00:00+00:00", "Resolved update"),
+        { is_resolved: true },
+      ),
+      // Listed: exactly 29 days before the report date
+      issue(
+        6,
+        "Window Edge",
+        approvedUpdate(6, "2026-11-11T08:00:00+00:00", "Edge update"),
+      ),
+      // Not listed: 30 days before the report date
+      issue(
+        7,
+        "Past Window",
+        approvedUpdate(7, "2026-11-10T08:00:00+00:00", "Past update"),
+      ),
     ],
   },
   commentPeriod: {
@@ -250,6 +303,7 @@ export const MOCK_306090_WORKS = {
     eventType: "pcp",
     eventTypeId: 22,
     eventDate: "2027-01-20T08:00:00Z",
+    fields: { pecp_explanation: "Comment period topic" },
   },
   milestone: {
     workId: 105,
@@ -258,6 +312,12 @@ export const MOCK_306090_WORKS = {
     eventType: "other",
     eventTypeId: 4,
     eventDate: "2027-02-25T08:00:00Z",
+    fields: {
+      oldest_update: null,
+      status_date_updated: null,
+      status_staleness: "CRITICAL",
+      work_status_text: null,
+    },
   },
 } satisfies Record<string, ThirtySixtyNinetyWork>;
 
