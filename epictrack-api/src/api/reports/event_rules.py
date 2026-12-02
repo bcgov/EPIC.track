@@ -24,6 +24,27 @@ from api.models.work import Work
 from api.models.work_type import WorkTypeEnum
 
 
+DELEGATIONS = [
+    "Delegation of Amendment Decision",
+    "Delegation of Decision",
+    "Delegation of PN Decision",
+    "Delegation of SubStart Decision to Minister",
+    "Delegation of Transfer Decision to Minister",
+]
+
+
+def thirty_sixty_ninety_decisions() -> BooleanClauseList:
+    """Return the decisions the 30-60-90 shows, leaving out the delegations; the query must join EventConfiguration."""
+    return and_(
+        EventConfiguration.event_type_id.in_([
+            EventTypeEnum.EAC_MINISTER.value,
+            EventTypeEnum.MINISTER_DECISION.value,
+            EventTypeEnum.CEAO_DECISION.value,
+        ]),
+        EventConfiguration.name.notin_(DELEGATIONS),
+    )
+
+
 def thirty_sixty_ninety_referrals() -> BooleanClauseList:
     """Return the referrals the 30-60-90 shows; the query must join Work and EventConfiguration."""
     return or_(

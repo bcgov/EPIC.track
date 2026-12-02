@@ -19,13 +19,15 @@ from unittest.mock import patch
 import pytest
 from flask import g
 from pytz import utc
+from sqlalchemy import or_
 from sqlalchemy.orm import aliased
 
 from api.models import Event, EventConfiguration, EventTemplate, PhaseCode, WorkPhase
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.models.work import Work
 from api.reports.anticipated_schedule_report import EAAnticipatedScheduleReport
-from api.reports.event_rules import anticipated_schedule_referrals_and_decisions, thirty_sixty_ninety_referrals
+from api.reports.event_rules import (
+    anticipated_schedule_referrals_and_decisions, thirty_sixty_ninety_decisions, thirty_sixty_ninety_referrals)
 from api.reports.resource_forecast_report import EAResourceForeCastReport
 from api.reports.thirty_sixty_ninety_report import ThirtySixtyNinetyReport
 from tests.utilities.factory_scenarios import TestJwtClaims, TestWorkInfo
@@ -36,74 +38,76 @@ MILESTONE, DECISION = 1, 4
 REFERRAL, EAC_MINISTERS, MINISTER, CEAO, ADM = 5, 13, 14, 15, 16
 
 # Per work type: prod event names, and whether the 30-60-90 and the anticipated schedule show them.
+# The 30-60-90 leaves out delegations.
 # "gap" rows are the suspected gaps in the rules doc, kept until answered; "ADM decision" rows cover the ADM branches.
 EVENTS = {
     1: [
         (MILESTONE, REFERRAL, "Project Notification Report referred to Decision Maker", True, True),
-        (DECISION, MINISTER, "Decision: Project Notification", False, True),
+        (DECISION, MINISTER, "Decision: Project Notification", True, True),
         (DECISION, MINISTER, "Delegation of PN Decision", False, True),
-        (DECISION, CEAO, "Project Notification Terminated s.39(d)", False, False),
+        (DECISION, CEAO, "Project Notification Terminated s.39(d)", True, False),
     ],
     2: [
         (MILESTONE, REFERRAL, "Minister's Designation Report referred to Decision Maker", False, True),  # gap
-        (DECISION, MINISTER, "Minister's Designation Decision", False, True),
-        (DECISION, CEAO, "Minister's Designation Process Terminated s.39(d)", False, False),
+        (DECISION, MINISTER, "Minister's Designation Decision", True, True),
+        (DECISION, MINISTER, "Delegation of Decision", False, True),
+        (DECISION, CEAO, "Minister's Designation Process Terminated s.39(d)", True, False),
     ],
     3: [
         (MILESTONE, REFERRAL, "CEAO's Designation Decision Package Referred to CEAO", False, True),  # gap
-        (DECISION, CEAO, "CEAO's Designation Decision", False, False),  # gap
+        (DECISION, CEAO, "CEAO's Designation Decision", True, False),  # gap
     ],
     5: [
         (MILESTONE, REFERRAL, "Exemption Request Package Referred to Minister", False, True),
         (MILESTONE, REFERRAL, "Exemption Request Report referred to CEAO", True, True),
         (MILESTONE, REFERRAL, "Exemption Request Report referred to CEAO for Further Decision", True, True),
-        (DECISION, MINISTER, "Minister's Exemption Request Decision", False, True),
-        (DECISION, CEAO, "CEAO's Readiness Decision (Exemption Request)", False, True),
-        (DECISION, CEAO, "IPD/EP Approval Decision (Day Zero)", False, False),
+        (DECISION, MINISTER, "Minister's Exemption Request Decision", True, True),
+        (DECISION, CEAO, "CEAO's Readiness Decision (Exemption Request)", True, True),
+        (DECISION, CEAO, "IPD/EP Approval Decision (Day Zero)", True, False),
     ],
     6: [
         (MILESTONE, REFERRAL, "EAC Referral Package sent to Ministers", True, True),
         (MILESTONE, REFERRAL, "Termination Package Referred to Minister", True, True),
         (MILESTONE, REFERRAL, "Report referred to CEAO", False, True),
-        (DECISION, EAC_MINISTERS, "EAC Ministers Decision", False, False),  # gap
-        (DECISION, MINISTER, "Minister's Termination Decision", False, True),
-        (DECISION, CEAO, "CEAO's Readiness Decision (EAC Assessment)", False, True),
-        (DECISION, CEAO, "IPD/EP Approval Decision (Day Zero)", False, False),
-        (DECISION, CEAO, "Revised EAC Application Acceptance Decision (Day Zero)", False, False),
+        (DECISION, EAC_MINISTERS, "EAC Ministers Decision", True, False),  # gap
+        (DECISION, MINISTER, "Minister's Termination Decision", True, True),
+        (DECISION, CEAO, "CEAO's Readiness Decision (EAC Assessment)", True, True),
+        (DECISION, CEAO, "IPD/EP Approval Decision (Day Zero)", True, False),
+        (DECISION, CEAO, "Revised EAC Application Acceptance Decision (Day Zero)", True, False),
     ],
     7: [
         (MILESTONE, REFERRAL, "Amendment Decision Package Referred to Decision Maker", True, True),
         (MILESTONE, REFERRAL, "Amendment Report Referred to Decision Maker", False, True),
-        (DECISION, CEAO, "Amendment Decision", False, True),
+        (DECISION, CEAO, "Amendment Decision", True, True),
         (DECISION, CEAO, "Delegation of Amendment Decision", False, False),
         (DECISION, ADM, "ADM decision", False, True),
     ],
     9: [
         (MILESTONE, REFERRAL, "EAC Extension Decision Package Referred to CEAO", False, True),  # gap
-        (DECISION, CEAO, "CEAO's EAC Extension Decision", False, False),  # gap
+        (DECISION, CEAO, "CEAO's EAC Extension Decision", True, False),  # gap
         (DECISION, ADM, "ADM decision", False, True),
     ],
     10: [
         (MILESTONE, REFERRAL, "SubStart Determination Decision Package Referred to Decision Maker", False, True),  # gap
         (DECISION, MINISTER, "Delegation of SubStart Decision to Minister", False, True),  # gap
-        (DECISION, CEAO, "SubStart Determination Decision", False, False),  # gap
+        (DECISION, CEAO, "SubStart Determination Decision", True, False),  # gap
         (DECISION, ADM, "ADM decision", False, True),
         (DECISION, ADM, "Delegation of SubStart Decision to Minister", False, False),
     ],
     11: [
         (MILESTONE, REFERRAL, "Transfer Decision Package referred to Decision Maker", False, True),  # gap
         (DECISION, MINISTER, "Delegation of Transfer Decision to Minister", False, True),  # gap
-        (DECISION, CEAO, "Decision Maker's Transfer Decision", False, True),
+        (DECISION, CEAO, "Decision Maker's Transfer Decision", True, True),
         (DECISION, ADM, "ADM decision", False, True),
         (DECISION, ADM, "Delegation of Transfer Decision to Minister", False, False),
     ],
     15: [
         (MILESTONE, REFERRAL, "CMA Decision Package Referred to Ministers", False, True),  # gap
-        (DECISION, EAC_MINISTERS, "Consent for Material Alteration Decision", False, False),  # gap
+        (DECISION, EAC_MINISTERS, "Consent for Material Alteration Decision", True, False),  # gap
     ],
     16: [
         (MILESTONE, REFERRAL, "Amendment Decision Package Referred to Decision Maker", True, True),
-        (DECISION, CEAO, "Amendment Decision", False, True),
+        (DECISION, CEAO, "Amendment Decision", True, True),
         (DECISION, CEAO, "Delegation of Amendment Decision", False, False),
         (DECISION, ADM, "ADM decision", False, True),
     ],
@@ -156,13 +160,13 @@ def _selected(work, rule):
 
 @pytest.mark.parametrize("work_type_id", sorted(EVENTS))
 def test_report_rules_select_todays_events(db, work_type_id):  # pylint: disable=unused-argument
-    """Each rule selects the same events per work type as the reports did before it moved."""
+    """Each report's rules select these events per work type."""
     work = factory_work_model({**TestWorkInfo.work1.value, "work_type_id": work_type_id})
     work_phase = _work_phase(work, PhaseCode.query.filter_by(is_intake=False).first(), datetime.now(utc))
     for category_id, type_id, name, _, _ in EVENTS[work_type_id]:
         _configuration(work_phase, category_id, type_id, name)
 
-    assert _selected(work, thirty_sixty_ninety_referrals()) == {
+    assert _selected(work, or_(thirty_sixty_ninety_referrals(), thirty_sixty_ninety_decisions())) == {
         (type_id, name) for _, type_id, name, in_thirty_sixty_ninety, _ in EVENTS[work_type_id] if in_thirty_sixty_ninety
     }
     assert _selected(work, anticipated_schedule_referrals_and_decisions()) == {
