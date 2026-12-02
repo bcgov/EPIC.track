@@ -79,7 +79,15 @@ test_stamp_refuses_no_key() {
   local dir
   dir=$(make_html stamp-none)
   sed -i '/VITE_APP_URL/d' "$dir/config/config.js"
-  ! bash "$SCRIPT" stamp-config "$dir" >/dev/null 2>&1
+  local out
+  out=$(bash "$SCRIPT" stamp-config "$dir" 2>&1) && return 1
+  [[ "$out" == *"has 0 VITE_APP_URL keys"*"ConfigMap epictrack-web"* ]]
+}
+
+test_stamp_refuses_site_url_with_slash() {
+  local dir
+  dir=$(make_html stamp-slash)
+  ! SITE_URL=https://track-web-test.example.net/ bash "$SCRIPT" stamp-config "$dir" >/dev/null 2>&1
 }
 
 PUB=$(make_html publish)
@@ -111,6 +119,7 @@ test_root_index_is_track_index() {
 check "stamp-config replaces the one VITE_APP_URL" test_stamp_replaces_the_one_key
 check "stamp-config refuses two VITE_APP_URL keys" test_stamp_refuses_two_keys
 check "stamp-config refuses a config with no VITE_APP_URL" test_stamp_refuses_no_key
+check "stamp-config refuses a SITE_URL with a trailing slash" test_stamp_refuses_site_url_with_slash
 check "publish sets cache-control per file class" test_cache_classes
 check "publish uploads html after assets and config.js last" test_config_last_html_after_assets
 check "publish puts the same index.html at the root and under track/" test_root_index_is_track_index

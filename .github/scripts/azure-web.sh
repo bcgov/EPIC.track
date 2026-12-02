@@ -67,8 +67,6 @@ cache_value() {
   esac
 }
 
-app_url_count() { grep -oE '"VITE_APP_URL"[[:space:]]*:' "$1" | wc -l; }
-
 stamp_config() {
   local dir=${1:-} file count
   need_dir "$dir"
@@ -78,8 +76,9 @@ stamp_config() {
     || die "SITE_URL '$SITE_URL' must be https://<host> with no path or trailing slash"
   file="$dir/$CONFIG"
   [ -s "$file" ] || die "$file is missing or empty"
-  count=$(app_url_count "$file")
-  [ "$count" -eq 1 ] || die "$file has $count VITE_APP_URL keys, expected exactly 1"
+  count=$({ grep -oE '"VITE_APP_URL"[[:space:]]*:' "$file" || true; } | wc -l)
+  [ "$count" -eq 1 ] \
+    || die "$file has $count VITE_APP_URL keys; expected exactly 1 in key config.js of ConfigMap epictrack-web in the OpenShift test namespace"
   sed -i -E "s|(\"VITE_APP_URL\"[[:space:]]*:[[:space:]]*)\"[^\"]*\"|\1\"$SITE_URL\"|" "$file"
   grep -qF "\"$SITE_URL\"" "$file" || die "VITE_APP_URL in $file is not a quoted string"
   echo "VITE_APP_URL set to $SITE_URL in $file"
