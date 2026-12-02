@@ -85,3 +85,18 @@ BC Govt uses IDIR as the identity for their staff. BCdevexchange already setup a
 
 [Frontend](/epictrack-web/README.md)
 [Backend](/epictrack-api/README.md)
+
+## Deploy
+
+Dev, test and prod run on OpenShift. The test web app also has an Azure copy, served from a storage account behind Azure Front Door.
+
+| Workflow | What it does |
+|---|---|
+| `Deploy to Test` | Tags `:latest` as `:test` and restarts the test pods. |
+| `Deploy web to Azure test` | Copies the files of image `epictrack-web:test` to the Azure test site. |
+
+`Deploy web to Azure test` runs after each `Deploy to Test` whose `deployment` job succeeds. It only reads from OpenShift, so a failure never blocks the OpenShift deploy. It finds `Deploy to Test` by name, so renaming that workflow stops the Azure copy with no error.
+
+The Azure copy reads key `config.js` of ConfigMap `epictrack-web` in namespace `<OPENSHIFT_REPOSITORY>-test`. That file must hold exactly one `VITE_APP_URL` key, which the workflow sets to the Azure host. The chart in `deployment/charts/epictrack-web` does not write `VITE_APP_URL`, so the live ConfigMap needs it added by hand.
+
+The workflow's environment `azure-test` holds variables `AZURE_STORAGE_ACCOUNT`, `SITE_URL` and `AZURE_SUBSCRIPTION_ID`, and secrets `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`. Run it by hand with `gh workflow run "Deploy web to Azure test" --ref develop`.

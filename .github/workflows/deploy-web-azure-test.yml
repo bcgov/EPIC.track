@@ -1,0 +1,200 @@
+# Copies the epictrack-web:test image's static files to $web/track/ on the Track test storage
+# account. Reads from OpenShift only; the steps live in .github/scripts/azure-web.sh.
+
+name: Deploy web to Azure test
+
+on:
+  workflow_run:
+    # Matched by name: renaming "Deploy to Test" stops this workflow without an error.
+    workflows: ["Deploy to Test"]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-web-azure-test
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  OPENSHIFT_URL: https://eao-test.apps.gold.devops.gov.bc.ca
+
+jobs:
+  gate:
+    name: Check the OpenShift test deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      go: ${{ steps.check.outputs.go }}
+    steps:
+      # The run as a whole is red whenever update_event_templates fails, so read the web job itself.
+      - name: Read the deployment job result
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          conclusion=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '.jobs[] | select(.name == "deployment") | .conclusion')
+          echo "Deploy to Test run $RUN_ID: deployment job conclusion '${conclusion:-none}'"
+          if [ "$conclusion" = success ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            echo "Deploy to Test job deployment ended '${conclusion:-none}', so nothing was published." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  extract:
+    name: Extract epictrack-web:test
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: test
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    env:
+      NS: ${{ secrets.OPENSHIFT_REPOSITORY }}
+    steps:
+      - name: Install OpenShift CLI
+        run: |
+          curl -LO "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/latest/openshift-client-linux.tar.gz"
+          tar -xvzf openshift-client-linux.tar.gz
+          sudo mv oc /usr/local/bin/
+          rm -f openshift-client-linux.tar.gz
+
+      - name: Login Openshift
+        env:
+          OC_SERVER: ${{ secrets.OPENSHIFT_LOGIN_REGISTRY }}
+          OC_TOKEN: ${{ secrets.OPENSHIFT_SA_TOKEN }}
+        run: oc login --server="$OC_SERVER" --token="$OC_TOKEN"
+
+      - name: Read the image digest
+        id: digest
+        run: |
+          digest=$(oc get istag epictrack-web:test -n "$NS-tools" -o jsonpath='{.image.metadata.name}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::epictrack-web:test has no digest ('$digest')"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Publishing epictrack-web:test at \`$digest\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Extract the static files
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+        run: |
+          registry=$(oc registry info --public)
+          [ -n "$registry" ] || { echo "::error::the cluster registry has no public host"; exit 1; }
+          oc registry login --registry="$registry" --to="$RUNNER_TEMP/auth.json"
+          mkdir html
+          oc image extract "$registry/$NS-tools/epictrack-web@$DIGEST" \
+            --path /usr/share/nginx/html/:html \
+            --registry-config="$RUNNER_TEMP/auth.json" --filter-by-os=linux/amd64
+          rm -f "$RUNNER_TEMP/auth.json"
+          [ -f html/index.html ] || { echo "::error::the image has no /usr/share/nginx/html/index.html"; exit 1; }
+
+      # On OpenShift this ConfigMap is mounted over config/, so it replaces the whole directory.
+      - name: Read config.js from the test ConfigMap
+        run: |
+          rm -rf html/config
+          mkdir html/config
+          oc get configmap epictrack-web -n "$NS-test" -o jsonpath='{.data.config\.js}' > html/config/config.js
+          [ -s html/config/config.js ] || { echo "::error::ConfigMap epictrack-web has no config.js"; exit 1; }
+
+      - name: Record file hashes
+        run: (cd html && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > html.sha256
+
+      - name: Upload the files
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: track-web
+          path: |
+            html
+            html.sha256
+          include-hidden-files: true
+          if-no-files-found: error
+
+  publish:
+    name: Publish to Azure test
+    needs: extract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    # The environment name is the OIDC subject on the federated credential;
+    # renaming it breaks Azure login.
+    environment: azure-test
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT }}
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - name: Check the deployment targets
+        run: |
+          [ -n "$STORAGE_ACCOUNT" ] \
+            || { echo "::error::variable AZURE_STORAGE_ACCOUNT is empty on the azure-test environment"; exit 1; }
+          case "$STORAGE_ACCOUNT" in
+            *prod*) echo "::error::AZURE_STORAGE_ACCOUNT '$STORAGE_ACCOUNT' looks like production; fix the azure-test environment variable"; exit 1 ;;
+          esac
+          [ -n "$SITE_URL" ] \
+            || { echo "::error::variable SITE_URL is empty on the azure-test environment"; exit 1; }
+
+      # Only for .github/scripts; the files come from the artifact.
+      - name: Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Test the publish script
+        run: bash .github/scripts/azure-web.test.sh
+
+      - name: Download the files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: track-web
+
+      - name: Check the files arrived intact
+        run: |
+          (cd html && sha256sum --quiet --strict -c ../html.sha256)
+          [ "$(find html -type f | wc -l)" -eq "$(wc -l < html.sha256)" ] \
+            || { echo "::error::html holds files the extract job did not record"; exit 1; }
+
+      - name: Point VITE_APP_URL at the Azure host
+        run: bash .github/scripts/azure-web.sh stamp-config html
+
+      - name: Azure login
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Needs Storage Account Contributor (static website setting) and
+      # Storage Blob Data Contributor (uploads) on the account.
+      - name: Publish to $web/track/
+        run: bash .github/scripts/azure-web.sh publish html
+
+      - name: Smoke test
+        run: bash .github/scripts/azure-web.sh smoke html
+
+      - name: Report failure to job summary
+        if: failure()
+        env:
+          DIGEST: ${{ needs.extract.outputs.digest }}
+        run: |
+          {
+            echo "### Azure test publish of epictrack-web@$DIGEST failed"
+            echo "If the publish step passed, \`\$web/track/\` on $STORAGE_ACCOUNT already holds these files."
+            echo "Smoke failures on the deep link, \`/track/nope.js\` or the security headers point at the Front Door rules in eagle-edge, not the upload."
+            echo "The OpenShift test deploy is not affected. To roll back, re-run this workflow after the previous image is back on \`:test\`."
+          } >> "$GITHUB_STEP_SUMMARY"
