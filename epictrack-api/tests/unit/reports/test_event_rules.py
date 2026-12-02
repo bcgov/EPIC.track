@@ -34,8 +34,8 @@ from tests.utilities.factory_scenarios import TestJwtClaims, TestWorkInfo
 from tests.utilities.factory_utils import factory_work_model
 
 
-MILESTONE, DECISION = 1, 4
-REFERRAL, EAC_MINISTERS, MINISTER, CEAO, ADM = 5, 13, 14, 15, 16
+MILESTONE, DECISION, PCP = 1, 4, 5
+REFERRAL, EAC_MINISTERS, MINISTER, CEAO, ADM, COMMENT_PERIOD = 5, 13, 14, 15, 16, 22
 
 # Per work type: prod event names, and whether the 30-60-90 and the anticipated schedule show them.
 # The 30-60-90 leaves out delegations.
@@ -125,13 +125,13 @@ def _work_phase(work, phase_code, start_date):
     ).flush()
 
 
-def _configuration(work_phase, category_id, type_id, name):
+def _configuration(work_phase, category_id, type_id, name, position=EventPositionEnum.INTERMEDIATE.value):
     return EventConfiguration(
         name=name,
         template_id=EventTemplate.query.first().id,
         event_type_id=type_id,
         event_category_id=category_id,
-        event_position=EventPositionEnum.INTERMEDIATE.value,
+        event_position=position,
         visibility=EventTemplateVisibilityEnum.MANDATORY.value,
         work_phase_id=work_phase.id,
         sort_order=1,
@@ -280,3 +280,69 @@ def test_resource_forecast_leaves_out_works_in_intake(app, db, include_first_pha
         rows = report._fetch_data(report_date, include_first_phase)  # pylint: disable=protected-access
 
     assert (work.id in {row.work_id for row in rows}) is include_first_phase
+
+
+def _deleted(event):
+    """Delete the event the way the event service does."""
+    event.is_active = False
+    event.is_deleted = True
+    return event.flush()
+
+
+def test_anticipated_schedule_next_pcp_skips_deleted_events(app, db):  # pylint: disable=unused-argument
+    """The next comment period is the earliest one that isn't deleted."""
+    g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+    start_date = datetime(2025, 12, 15, tzinfo=utc)
+    work = factory_work_model()
+    work_phase = _work_phase(work, PhaseCode.query.filter_by(is_intake=False).first(), start_date - timedelta(days=30))
+    configuration = _configuration(work_phase, PCP, COMMENT_PERIOD, "Public Comment Period")
+    _deleted(_event(work, configuration, start_date + timedelta(days=5)))
+    pcp = _event(work, configuration, start_date + timedelta(days=20))
+
+    next_pcp = EAAnticipatedScheduleReport(filters=None, color_intensity=50)._get_next_pcp_query(start_date)  # pylint: disable=protected-access
+
+    assert [row.id for row in db.session.query(next_pcp.c.id).filter(next_pcp.c.work_id == work.id)] == [pcp.id]
+
+
+def test_resource_forecast_skips_deleted_events(app, db):  # pylint: disable=unused-argument
+    """The resource forecast's phase starts and referral timing ignore deleted events."""
+    g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+    report_date = datetime(2025, 12, 15, tzinfo=utc)
+    work = factory_work_model()
+    phase_code = PhaseCode.query.filter_by(is_intake=False).first()
+    first_phase = _work_phase(work, phase_code, report_date - timedelta(days=30))
+    last_phase = _work_phase(work, phase_code, report_date + timedelta(days=30))
+    last_phase.sort_order = 2
+    last_phase.flush()
+    start = _event(work, _configuration(first_phase, MILESTONE, 1, "Start", EventPositionEnum.START.value),
+                   report_date - timedelta(days=30))
+    deleted_start = _deleted(_event(
+        work, _configuration(first_phase, MILESTONE, 1, "Old start", EventPositionEnum.START.value),
+        report_date - timedelta(days=20),
+    ))
+    _event(work, _configuration(first_phase, MILESTONE, REFERRAL, "Referral"), report_date + timedelta(days=10))
+    _deleted(_event(work, _configuration(last_phase, MILESTONE, REFERRAL, "Old referral"), report_date + timedelta(days=50)))
+    report = EAResourceForeCastReport(filters=None, color_intensity=50)
+
+    event_ids = {event.id for event in report._get_events([work.id])}  # pylint: disable=protected-access
+    referral_date = report._get_referral_timing(work.id)  # pylint: disable=protected-access
+
+    assert start.id in event_ids
+    assert deleted_start.id not in event_ids
+    assert referral_date == report_date + timedelta(days=10)
+
+
+def test_resource_forecast_date_windows_skip_deleted_events(app, db):  # pylint: disable=unused-argument
+    """A work whose only phase start and end milestones are deleted is outside both date windows."""
+    g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+    report_date = datetime(2025, 12, 15, tzinfo=utc)
+    work = factory_work_model()
+    work_phase = _work_phase(work, PhaseCode.query.filter_by(is_intake=False).first(), report_date - timedelta(days=30))
+    for position, days in ((EventPositionEnum.START.value, -30), (EventPositionEnum.END.value, 30)):
+        _deleted(_event(work, _configuration(work_phase, MILESTONE, 1, position, position), report_date + timedelta(days=days)))
+    report = EAResourceForeCastReport(filters=None, color_intensity=50)
+    report._set_month_labels(report_date)  # pylint: disable=protected-access
+
+    for window in (report._get_less_than_end_date_query(),  # pylint: disable=protected-access
+                   report._get_greater_than_report_date_query(report_date)):  # pylint: disable=protected-access
+        assert work.id not in {row.work_id for row in db.session.query(window.c.work_id)}
