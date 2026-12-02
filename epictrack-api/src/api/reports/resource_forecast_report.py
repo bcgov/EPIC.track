@@ -315,6 +315,8 @@ class EAResourceForeCastReport(ReportFactory):
                 ),
             )
             .filter(
+                Event.is_active.is_(True),
+                Event.is_deleted.is_(False),
                 func.coalesce(Event.actual_date, Event.anticipated_date)
                 <= self.end_date
             )
@@ -346,7 +348,11 @@ class EAResourceForeCastReport(ReportFactory):
                 end_work_phase_query,
                 end_work_phase_query.c.end_phase_id == EventConfiguration.work_phase_id,
             )
-            .filter(or_(Event.actual_date.is_(None), Event.actual_date >= report_date))
+            .filter(
+                Event.is_active.is_(True),
+                Event.is_deleted.is_(False),
+                or_(Event.actual_date.is_(None), Event.actual_date >= report_date),
+            )
             .subquery()
         )
 
@@ -655,6 +661,8 @@ class EAResourceForeCastReport(ReportFactory):
         return (
             Event.query.filter(
                 Event.work_id.in_(work_ids),
+                Event.is_active.is_(True),
+                Event.is_deleted.is_(False),
             )
             .join(
                 EventConfiguration,
@@ -735,6 +743,7 @@ class EAResourceForeCastReport(ReportFactory):
                     WorkPhase.work_id == work_id,
                 ),
             )
+            .filter(Event.is_active.is_(True), Event.is_deleted.is_(False))
             .order_by(WorkPhase.sort_order.desc())
             .limit(1)
             .scalar()

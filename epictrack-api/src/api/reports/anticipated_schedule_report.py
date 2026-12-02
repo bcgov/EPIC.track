@@ -719,6 +719,8 @@ class EAAnticipatedScheduleReport(ReportFactory):
                 ).label("min_pcp_date"),
             )
             .filter(
+                Event.is_active.is_(True),
+                Event.is_deleted.is_(False),
                 func.coalesce(Event.actual_date, Event.anticipated_date) >= start_date,
                 Event.event_configuration_id.in_(pecp_configuration_ids),
             )
