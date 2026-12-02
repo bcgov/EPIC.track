@@ -247,7 +247,11 @@ export default function ThirtySixtyNinety() {
                     <Typography color="text.secondary">
                       {sectionRange(section, shownDate)}
                     </Typography>
-                    <Typography color="text.secondary" sx={{ ml: "auto" }}>
+                    <Typography
+                      color="text.secondary"
+                      fontWeight="bold"
+                      sx={{ ml: "auto" }}
+                    >
                       {groups.length} {groups.length === 1 ? "work" : "works"}
                     </Typography>
                   </Stack>
