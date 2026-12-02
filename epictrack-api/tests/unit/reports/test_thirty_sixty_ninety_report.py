@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Test suite for ThirtySixtyNinetyReport."""
+import copy
 from datetime import datetime, timedelta
+from itertools import permutations
 from unittest.mock import MagicMock, patch
 
 from flask import g
@@ -806,3 +808,95 @@ class TestThirtySixtyNinetyReportDeletedEvents:
             rows = db.session.query(next_pcp.c.id).filter(next_pcp.c.work_id == work.id).all()
 
             assert [row.id for row in rows] == [pcp.id]
+
+
+class TestThirtySixtyNinetyReportDecisionSteps:
+    """Which referral or decision a work shows."""
+
+    def test_overdue_referral_shows_instead_of_its_decisions(self, app, db):
+        """A Project Notification whose referral is overdue shows the referral, not the delegation or decision."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            report_date = datetime(2026, 12, 12, tzinfo=utc)
+            work = factory_work_model()  # A Project Notification
+            work_phase = _work_phase(work, report_date)
+            referral = _add_event(
+                work, work_phase, EventTypeEnum.REFERRAL.value, EventCategoryEnum.MILESTONE.value,
+                datetime(2026, 12, 4, 8, tzinfo=utc), name="Project Notification Report referred to Decision Maker",
+            )
+            _add_event(
+                work, work_phase, EventTypeEnum.MINISTER_DECISION.value, EventCategoryEnum.DECISION.value,
+                datetime(2026, 12, 3, 8, tzinfo=utc), name="Delegation of PN Decision",
+            )
+            _add_event(
+                work, work_phase, EventTypeEnum.MINISTER_DECISION.value, EventCategoryEnum.DECISION.value,
+                datetime(2026, 12, 7, 8, tzinfo=utc), name="Decision: Project Notification",
+            )
+
+            report = ThirtySixtyNinetyReport(filters=None, color_intensity=50)
+            result, _ = report.generate_report(report_date, "json", include_first_phase=False)
+
+            groups = [group for groups in result["data"].values() for group in groups if group["group"] == work.id]
+            assert len(groups) == 1
+            assert [item["event_id"] for item in groups[0]["items"]] == [referral.id]
+            assert groups[0]["items"][0]["event_type"] == "decision_referral"
+
+    def test_delegation_is_never_selected(self, app, db):
+        """Delegations stay off the report, overdue or in the window; other overdue Minister decisions stay on."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            report_date = datetime(2025, 12, 15, tzinfo=utc)
+            work = factory_work_model()
+            work_phase = _work_phase(work, report_date)
+            overdue_delegation = _add_event(
+                work, work_phase, EventTypeEnum.MINISTER_DECISION.value, EventCategoryEnum.DECISION.value,
+                report_date - timedelta(days=30), name="Delegation of PN Decision",
+            )
+            delegation = _add_event(
+                work, work_phase, EventTypeEnum.CEAO_DECISION.value, EventCategoryEnum.DECISION.value,
+                report_date + timedelta(days=10), name="Delegation of Amendment Decision",
+            )
+            overdue_decision = _add_event(
+                work, work_phase, EventTypeEnum.MINISTER_DECISION.value, EventCategoryEnum.DECISION.value,
+                report_date - timedelta(days=30), name="Decision: Project Notification",
+            )
+
+            report = ThirtySixtyNinetyReport(filters=None, color_intensity=50)
+            valid_event_ids = report._get_valid_event_ids(report_date, include_first_phase=False)
+
+            assert overdue_delegation.id not in valid_event_ids
+            assert delegation.id not in valid_event_ids
+            assert overdue_decision.id in valid_event_ids
+
+    def test_choice_does_not_depend_on_row_order(self, app, db):
+        """Unmade referral first, then the earliest unmade decision, then the latest one made, in any row order."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            report = ThirtySixtyNinetyReport(filters=None, color_intensity=50)
+            report.report_date = datetime(2026, 12, 12, tzinfo=utc)
+            report.high_profile_work_issue_work_ids = []
+            report.decision_configuration_ids = {11, 12, 13}
+            report.pecp_configuration_ids = []
+
+            def item(event_id, configuration_id, event_type_id, day, made=False):
+                event_date = datetime(2026, 12, day, tzinfo=utc)
+                return {"work_id": 1, "event_id": event_id, "event_configuration_id": configuration_id,
+                        "event_type_id": event_type_id, "event_date": event_date,
+                        "actual_date": event_date if made else None}
+
+            referral = item(1, 10, EventTypeEnum.REFERRAL.value, 4)
+            later_decision = item(2, 11, EventTypeEnum.MINISTER_DECISION.value, 7)
+            earlier_decision = item(3, 12, EventTypeEnum.MINISTER_DECISION.value, 3)
+            made_decision = item(4, 13, EventTypeEnum.CEAO_DECISION.value, 1, made=True)
+            made_referral = item(5, 14, EventTypeEnum.REFERRAL.value, 2, made=True)
+
+            def chosen(items):
+                choices = set()
+                for order in permutations(items):
+                    result = report._resolve_multiple_events([{"group": 1, "items": copy.deepcopy(list(order))}])
+                    choices.add(tuple(event["event_id"] for event in result[0]["items"]))
+                return choices
+
+            assert chosen([referral, later_decision, earlier_decision, made_decision]) == {(1,)}
+            assert chosen([later_decision, earlier_decision, made_decision]) == {(3,)}
+            assert chosen([made_decision, made_referral]) == {(5,)}

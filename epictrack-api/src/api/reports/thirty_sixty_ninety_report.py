@@ -43,7 +43,7 @@ from api.utils.enums import StalenessEnum
 from api.utils.util import process_data
 from api.utils.draftjs_extractor import draftjs_extractor
 
-from .event_rules import thirty_sixty_ninety_referrals
+from .event_rules import thirty_sixty_ninety_decisions, thirty_sixty_ninety_referrals
 from .report_factory import ReportFactory
 
 
@@ -102,15 +102,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
         )
         self.decision_configuration_ids = (
             db.session.execute(
-                select(EventConfiguration.id).where(
-                    EventConfiguration.event_type_id.in_(
-                        [
-                            EventTypeEnum.MINISTER_DECISION.value,
-                            EventTypeEnum.CEAO_DECISION.value,
-                            EventTypeEnum.EAC_MINISTER.value
-                        ]
-                    )
-                )
+                select(EventConfiguration.id).where(thirty_sixty_ninety_decisions())
             )
             .scalars()
             .all()
@@ -462,13 +454,22 @@ class ThirtySixtyNinetyReport(ReportFactory):
 
         minister_decision_late = and_(
             EventConfiguration.event_type_id == EventTypeEnum.MINISTER_DECISION.value,
+            thirty_sixty_ninety_decisions(),
+            Event.actual_date.is_(None),
+            Event.anticipated_date.isnot(None),
+            Event.anticipated_date < start_date.date(),
+        )
+
+        # A referral not yet made stays on the report after its date passes
+        referral_late = and_(
+            thirty_sixty_ninety_referrals(),
             Event.actual_date.is_(None),
             Event.anticipated_date.isnot(None),
             Event.anticipated_date < start_date.date(),
         )
 
         decision_pending_referral_made = and_(
-            Event.event_configuration_id.in_(self.decision_configuration_ids),
+            thirty_sixty_ninety_decisions(),
             Event.actual_date.is_(None),
             Event.anticipated_date.isnot(None),
             Event.anticipated_date.between(
@@ -485,7 +486,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
                 start_date.date(), end_date.date()
             ),
             or_(
-                Event.event_configuration_id.in_(self.decision_configuration_ids),
+                thirty_sixty_ninety_decisions(),
                 and_(
                     Work.is_high_priority.is_(True),
                     EventConfiguration.event_category_id == EventCategoryEnum.PCP.value,
@@ -519,6 +520,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
                 Event.is_deleted.is_(False),
                 or_(
                     minister_decision_late,
+                    referral_late,
                     decision_pending_referral_made,
                     relevant_events
                 ),
@@ -766,7 +768,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
 
         Processes a list of event groups, where each group contains a work_id (`group`) and
         associated events (`items`). Events are categorized and ordered and only one decision or referral is kept
-        Events are sorted within each work_id group by type and anticipated date.
+        (see `_choose_decision_referral`). Events are sorted within each work_id group by type and anticipated date.
         """
         resolved_data = []
         for group in data:
@@ -774,7 +776,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
             events = group['items']
             resolved_events = []
             work_issues_handled = False
-            decision_referral_event = None
+            decision_referral_events = []
             for event in events:
                 event_type = self._categorize_event(event)
                 event["event_type"] = event_type
@@ -784,11 +786,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
                     self._handle_work_issue_items(resolved_events, event, work_id)
                     work_issues_handled = True
                 if event_type == "decision_referral":
-                    if not decision_referral_event or (
-                        event.get("event_type_id") == EventTypeEnum.REFERRAL.value
-                        and event.get("actual_date") is None
-                    ):
-                        decision_referral_event = event
+                    decision_referral_events.append(event)
                     continue
                 if event_type == "work_issue" and not work_issues_handled:
                     self._handle_work_issue_items(resolved_events, event, work_id)
@@ -796,8 +794,8 @@ class ThirtySixtyNinetyReport(ReportFactory):
                     continue
                 resolved_events.append(event)
 
-            if decision_referral_event:
-                resolved_events.append(decision_referral_event)
+            if decision_referral_events:
+                resolved_events.append(self._choose_decision_referral(decision_referral_events))
 
             if not resolved_events:
                 continue
@@ -814,6 +812,25 @@ class ThirtySixtyNinetyReport(ReportFactory):
                 'items': sorted_events
             })
         return resolved_data
+
+    @staticmethod
+    def _choose_decision_referral(events: List[Dict]) -> Dict:
+        """Return the work's next decision step, whatever order the rows came in.
+
+        A referral not yet made comes first, then a decision not yet made, each the earliest;
+        if every one is made, the latest. Ties go to the event id.
+        """
+        def is_referral(event):
+            return event.get("event_type_id") == EventTypeEnum.REFERRAL.value
+
+        def date_and_id(event):
+            return event["event_date"], event.get("event_id") or 0
+
+        unmade = [event for event in events if event.get("actual_date") is None]
+        for candidates in ([event for event in unmade if is_referral(event)], unmade):
+            if candidates:
+                return min(candidates, key=date_and_id)
+        return max(events, key=date_and_id)
 
     def _format_notes(self, data: List[Dict]) -> List[Dict]:
         for group in data:
