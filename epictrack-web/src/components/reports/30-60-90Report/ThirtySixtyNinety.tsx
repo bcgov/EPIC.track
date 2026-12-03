@@ -50,7 +50,10 @@ export default function ThirtySixtyNinety() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [issueStalenessSettings, setIssueStalenessSettings] =
     useState<StalenessSettings>();
-  const [reportDate, setReportDate] = useState<string>();
+  // Today, so a report for today needs only Generate
+  const [reportDate, setReportDate] = useState<string>(() =>
+    dateUtils.formatDate(new Date().toISOString()),
+  );
   // The date of the report on screen, which the picker can move away from
   const [shownDate, setShownDate] = useState<string>();
   const [resultStatus, setResultStatus] = useState<string>();
@@ -170,6 +173,7 @@ export default function ThirtySixtyNinety() {
     >
       <Grid item sm={12}>
         <ReportHeader
+          reportDate={reportDate}
           setReportDate={setReportDate}
           fetchReportData={fetchReportData}
           downloadPDFReport={downloadPDFReport}

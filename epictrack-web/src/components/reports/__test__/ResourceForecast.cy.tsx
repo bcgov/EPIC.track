@@ -64,9 +64,16 @@ describe("ResourceForecast", () => {
     cy.contains("Work").should("exist");
   });
 
+  it("starts on today's date", () => {
+    cy.clock(new Date(2026, 11, 3, 12), ["Date"]);
+    cy.mount(<ResourceForecast />);
+
+    cy.get("#ReportDate").should("have.value", "2026-12-03");
+  });
+
   it("fetches and displays data after selecting a report date", () => {
     // Click today's date
-    cy.get('[aria-label="Choose date"]').click();
+    cy.get('[aria-label^="Choose date"]').click();
     cy.get('[aria-current="date"]').click();
     cy.get("body").type("{esc}");
     cy.get('[role="dialog"]').should("not.exist");
@@ -88,7 +95,7 @@ describe("ResourceForecast", () => {
 
   it("downloads the pdf report after selecting a date", () => {
     // Click today's date
-    cy.get('[aria-label="Choose date"]').click();
+    cy.get('[aria-label^="Choose date"]').click();
     cy.get('[aria-current="date"]').click();
     cy.get("body").type("{esc}");
     cy.get('[role="dialog"]').should("not.exist");

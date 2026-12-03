@@ -27,9 +27,16 @@ describe("Anticipated/Referral Schedule", () => {
     cy.mount(<AnticipatedEAOSchedule />);
   });
 
+  it("starts on today's date", () => {
+    cy.clock(new Date(2026, 11, 3, 12), ["Date"]);
+    cy.mount(<AnticipatedEAOSchedule />);
+
+    cy.get("#ReportDate").should("have.value", "2026-12-03");
+  });
+
   it("loads and displays groups", () => {
     // Pick today's date in datepicker
-    cy.get('[aria-label="Choose date"]').click();
+    cy.get('[aria-label^="Choose date"]').click();
     cy.get('[aria-current="date"]').click();
     cy.get("body").type("{esc}");
     cy.get("button").contains("Generate").click();
@@ -42,7 +49,7 @@ describe("Anticipated/Referral Schedule", () => {
 
   it("displays tab content when clicked", () => {
     // Pick today's date in datepicker
-    cy.get('[aria-label="Choose date"]').click();
+    cy.get('[aria-label^="Choose date"]').click();
     cy.get('[aria-current="date"]').click();
     cy.get("body").type("{esc}");
     cy.get("button").contains("Generate").click();
@@ -85,7 +92,7 @@ describe("Anticipated/Referral Schedule", () => {
 
   it("downloads the pdf report after selecting a date", () => {
     // Click today's date
-    cy.get('[aria-label="Choose date"]').click();
+    cy.get('[aria-label^="Choose date"]').click();
     cy.get('[aria-current="date"]').click();
     cy.get("body").type("{esc}");
     cy.get('[role="dialog"]').should("not.exist");
