@@ -26,7 +26,7 @@ from typing import Dict, List, Optional, Set
 from . import template as tpl
 from .change import ChangeRequest, Changeset, _Planner
 from .days import deadline
-from .work_plan import ChangeRefusedError, Key, PlanPhase, WorkPlan
+from .work_plan import ChangeRefusedError, Key, PlanMilestone, PlanPhase, WorkPlan
 
 FOLLOWS_PREVIOUS_PHASE = "starts the day after the previous phase"
 DAY_ONE_END = "Day One end"
@@ -95,7 +95,7 @@ class _Replanner(_Planner):
             return
         moving = [milestone for milestone in (self.plan.milestones[i] for i in phase.milestone_ids)
                   if milestone.anchor_id is None and milestone.in_cascade and milestone.actual is None]
-        if any(m.anticipated >= self.today > m.anticipated + timedelta(days=shift) for m in moving):
+        if self._crosses_today(moving, shift):
             # Only closing a gap moves dates earlier. Usually the work paused, and the Lead knows when it resumes.
             self.gaps_left.add(phase.id)
             return
@@ -103,6 +103,23 @@ class _Replanner(_Planner):
         for milestone in moving:
             self._move(milestone, shift)
             self._because(milestone.id, FOLLOWS_PREVIOUS_PHASE)
+
+    def _crosses_today(self, moving: List[PlanMilestone], shift: int) -> bool:
+        """Whether the move takes a planned date from today or later into the past, counting what's dated from it."""
+        dates = {milestone.id: milestone.anticipated + timedelta(days=shift) for milestone in moving}
+        grown = True
+        while grown:
+            grown = False
+            for child in self.plan.milestones.values():
+                if child.anchor_id in dates and child.id not in dates and child.actual is None:
+                    anchor = self.plan.milestones[child.anchor_id]
+                    dates[child.id] = self._anchored(anchor, child.anchor_point, child.offset_days, dates[anchor.id])
+                    grown = True
+        planned = [(self.plan.milestones[key].anticipated, day) for key, day in dates.items()]
+        planned += [(entry.anticipated, self._anchored(self.plan.milestones[entry.anchor_id], entry.anchor_point,
+                                                       entry.offset_days, dates[entry.anchor_id]))
+                    for entry in self.plan.calendar if entry.anchor_id in dates]
+        return any(old >= self.today > new for old, new in planned)
 
     def _day_one_end(self, phase: PlanPhase):
         """A Day One END that v1 planned on the Day Zero deadline moves to the Day One one."""

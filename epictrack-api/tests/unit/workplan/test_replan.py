@@ -161,6 +161,18 @@ def test_a_gap_closes_when_its_dates_stay_today_or_later_or_were_already_past():
     assert _planned(replan(plan, _day(15)).changes) == {}
 
 
+def test_a_child_or_calendar_entry_that_would_cross_into_the_past_keeps_the_gap():
+    """The START is already past and the END stays ahead, but what's dated from the START would cross."""
+    child = _milestone(25, 2, 47, anchor_id=21, offset_days=32)
+    with_child = _work(_phase(1, 0, 10, basis=tpl.DAY_ZERO), _phase(2, 15, 75, basis=tpl.DAY_ZERO, milestones=[child]))
+    with_entry = _work(_phase(1, 0, 10, basis=tpl.DAY_ZERO), _phase(2, 15, 75, basis=tpl.DAY_ZERO),
+                       calendar=[PlanCalendarEntry(91, 21, tpl.START, 32, _day(47))])
+
+    assert _planned(replan(with_child, _day(46)).changes) == {}
+    assert _planned(replan(with_entry, _day(46)).changes) == {}
+    assert _planned(replan(with_child, _day(48)).changes) == {21: 11, 25: 43, 29: 71}
+
+
 def test_planned_milestones_outside_their_phase_move_to_its_nearer_end():
     """A child that its anchor's new date still leaves outside is pulled in too."""
     plan = _work(_phase(1, 0, 30, basis=tpl.DAY_ZERO, milestones=[
