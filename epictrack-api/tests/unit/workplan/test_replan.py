@@ -138,6 +138,41 @@ def test_a_recorded_end_with_a_planned_start_closes_the_gap_without_recording_th
     assert all("actual" not in change for change in result.changes.milestones.values())
 
 
+def test_a_gap_whose_closing_would_move_planned_dates_into_the_past_is_left_for_the_lead():
+    """A paused work's plan stays where the Lead put it, and the phase after it still follows it."""
+    plan = _work(_phase(1, 0, 10, basis=tpl.DAY_ZERO, recorded={11, 19}),
+                 _phase(2, 100, 130, basis=tpl.DAY_ZERO, milestones=[_milestone(25, 2, 110)]),
+                 _phase(3, 125, 140, basis=tpl.DAY_ZERO))
+
+    result = replan(plan, _day(50))
+
+    assert _planned(result.changes) == {31: 131, 39: 146}
+    assert result.notes == [f"'Start 2' ({_day(100)}) isn't the day after 'End 1' ({_day(10)}). "
+                            "Closing the gap would move planned dates into the past."]
+
+
+def test_a_gap_closes_when_its_dates_stay_today_or_later_or_were_already_past():
+    """Only a planned date that would cross from today or later into the past keeps the gap."""
+    plan = _work(_phase(1, 0, 10, basis=tpl.DAY_ZERO), _phase(2, 15, 30, basis=tpl.DAY_ZERO))
+
+    assert _planned(replan(plan, _day(11)).changes) == {21: 11, 29: 26}
+    assert _planned(replan(plan, _day(16)).changes) == {21: 11, 29: 26}
+    assert _planned(replan(plan, _day(12)).changes) == {}
+    assert _planned(replan(plan, _day(15)).changes) == {}
+
+
+def test_a_child_or_calendar_entry_that_would_cross_into_the_past_keeps_the_gap():
+    """The START is already past and the END stays ahead, but what's dated from the START would cross."""
+    child = _milestone(25, 2, 47, anchor_id=21, offset_days=32)
+    with_child = _work(_phase(1, 0, 10, basis=tpl.DAY_ZERO), _phase(2, 15, 75, basis=tpl.DAY_ZERO, milestones=[child]))
+    with_entry = _work(_phase(1, 0, 10, basis=tpl.DAY_ZERO), _phase(2, 15, 75, basis=tpl.DAY_ZERO),
+                       calendar=[PlanCalendarEntry(91, 21, tpl.START, 32, _day(47))])
+
+    assert _planned(replan(with_child, _day(46)).changes) == {}
+    assert _planned(replan(with_entry, _day(46)).changes) == {}
+    assert _planned(replan(with_child, _day(48)).changes) == {21: 11, 25: 43, 29: 71}
+
+
 def test_planned_milestones_outside_their_phase_move_to_its_nearer_end():
     """A child that its anchor's new date still leaves outside is pulled in too."""
     plan = _work(_phase(1, 0, 30, basis=tpl.DAY_ZERO, milestones=[

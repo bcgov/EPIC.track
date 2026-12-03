@@ -17,7 +17,8 @@ For each running work (`IN_PROGRESS`, not deleted), with the phases in order:
 **What it doesn't change:**
 - No actual date moves, and completed phases aren't touched.
 - If the result would put a recorded milestone outside its phase, the work is left as it is, and the output says why.
-- What only a Lead can fix is listed as "Left for the Lead": a recorded START that isn't the day after the previous END, or a phase that ends before it starts.
+- A gap whose closing would move planned dates from today or later into the past is left as it is, usually a work that paused. Its milestones would otherwise show as overdue, on the 30-60-90 among others.
+- What only a Lead can fix is listed as "Left for the Lead": a recorded START that isn't the day after the previous END, a gap left for the reason above, or a phase that ends before it starts.
 
 Running it again changes nothing.
 
