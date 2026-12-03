@@ -43,25 +43,21 @@ export const approvedUpdateDate = (issue: any): string | undefined =>
 const daysBetween = (from: string, to: string) =>
   moment(to).startOf("day").diff(moment(from).startOf("day"), "days");
 
-// The window the PDF puts an issue's latest approved update in (the API's _handle_work_issue_items)
-const ISSUE_DAYS_BEFORE = 29;
-const ISSUE_DAYS_AFTER = 119;
+// The report's last day: its 90-day section runs to day 93
+const LAST_REPORT_DAY = 93;
 
-/** The issues the PDF lists: active, unresolved and high profile, with an approved update in its window. */
+/** The issues the PDF lists: active, unresolved and high profile, with an approved update however old, up to the report's last day. */
 export const reportIssues = (item: ReportItem, reportDate?: string): any[] => {
   if (!reportDate) return [];
   return (item.work_issues ?? []).filter((issue: any) => {
     const updateDate = approvedUpdateDate(issue);
-    if (
-      !issue.is_active ||
-      issue.is_resolved ||
-      !issue.is_high_priority ||
-      !updateDate
-    ) {
-      return false;
-    }
-    const days = daysBetween(updateDate, reportDate);
-    return days <= ISSUE_DAYS_BEFORE && days >= -ISSUE_DAYS_AFTER;
+    return (
+      issue.is_active &&
+      !issue.is_resolved &&
+      issue.is_high_priority &&
+      Boolean(updateDate) &&
+      daysBetween(reportDate, updateDate as string) <= LAST_REPORT_DAY
+    );
   });
 };
 
@@ -151,7 +147,7 @@ export const sectionRange = (section: string, reportDate?: string) => {
     case "60":
       return `${day(31)} – ${day(60)}`;
     case "90":
-      return `${day(61)} – ${day(93)}`;
+      return `${day(61)} – ${day(LAST_REPORT_DAY)}`;
     default:
       return "";
   }

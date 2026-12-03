@@ -952,3 +952,92 @@ class TestThirtySixtyNinetyReportDecisionSteps:
             assert chosen([referral, later_decision, earlier_decision, made_decision]) == {(1,)}
             assert chosen([later_decision, earlier_decision, made_decision]) == {(3,)}
             assert chosen([made_decision, made_referral]) == {(5,)}
+
+
+def _add_issue(work, posted_date=None, approved=True, **fields):
+    """Add a high profile issue to the work, with one update if given its date; fields override the issue's."""
+    issue = factory_work_issues_model(work.id, {**TestWorkIssuesInfo.issue1.value, "is_high_priority": True})
+    for field, value in fields.items():
+        setattr(issue, field, value)
+    issue.save()
+    if posted_date:
+        factory_work_issue_updates_model(issue.id, {
+            **TestWorkIssueUpdatesInfo.update1.value, "posted_date": posted_date, "is_approved": approved,
+        })
+    return issue
+
+
+def _placed(result, work):
+    """The sections the work is in, each with its items' types and titles."""
+    return {
+        label: [(item["event_type"], item["event_title"])
+                for group in groups if group["group"] == work.id for item in group["items"]]
+        for label, groups in result["data"].items()
+        if any(group["group"] == work.id for group in groups)
+    }
+
+
+class TestThirtySixtyNinetyReportHighProfileIssues:
+    """The report lists every open high profile issue with an approved update, however old (TRACK-842)."""
+
+    def test_open_issue_shows_however_old_its_update(self, app, db):
+        """An issue last updated months before the report date still shows, dated by that update."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            report_date = datetime(2026, 12, 4, tzinfo=utc)
+            work = factory_work_model()
+            posted_date = datetime(2026, 6, 18, 7, tzinfo=utc)
+            issue = _add_issue(work, posted_date)
+
+            report = ThirtySixtyNinetyReport(filters=None, color_intensity=50)
+            result, _ = report.generate_report(report_date, "json", include_first_phase=False)
+
+            assert _placed(result, work) == {"30": [("work_issue", issue.title)]}
+            group = next(group for group in result["data"]["30"] if group["group"] == work.id)
+            assert group["items"][0]["event_date"] == posted_date
+
+    def test_only_open_high_profile_issues_with_an_approved_update_count(self, app, db):
+        """Unapproved, resolved, inactive, deleted and ordinary issues bring no work onto the report."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            posted_date = datetime(2025, 1, 6, 8, tzinfo=utc)
+            works = {name: factory_work_model() for name in (
+                "open", "unapproved", "resolved", "inactive", "deleted", "ordinary", "approved on another issue")}
+            _add_issue(works["open"], posted_date)
+            _add_issue(works["unapproved"], posted_date, approved=False)
+            _add_issue(works["resolved"], posted_date, is_resolved=True)
+            _add_issue(works["inactive"], posted_date, is_active=False)
+            _add_issue(works["deleted"], posted_date, is_deleted=True)
+            _add_issue(works["ordinary"], posted_date, is_high_priority=False)
+            # Its high profile issue has no approved update; another issue's approved update doesn't stand in
+            _add_issue(works["approved on another issue"], posted_date, approved=False)
+            _add_issue(works["approved on another issue"], posted_date, is_high_priority=False)
+
+            report = ThirtySixtyNinetyReport(filters=None, color_intensity=50)
+            work_ids = report._get_valid_work_issue_work_ids()
+
+            assert [name for name, work in works.items() if work.id in work_ids] == ["open"]
+            assert works["deleted"].id not in report.high_profile_work_issue_work_ids
+
+    def test_issue_updated_after_the_last_day_is_left_off(self, app, db):
+        """On a back-dated report, an update past day 93 leaves the issue off without dropping its work."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            report_date = datetime(2026, 1, 6, tzinfo=utc)
+            work = factory_work_model()
+            work.is_high_priority = True
+            db.session.flush()
+            order_type_id = 4  # The Milestone category's "Order" type
+            milestone = _add_event(
+                work, _work_phase(work, report_date), order_type_id, EventCategoryEnum.MILESTONE.value,
+                report_date + timedelta(days=40), high_priority=True,
+            )
+            _add_issue(work, report_date + timedelta(days=150))
+            issue_only = factory_work_model()
+            last_day_issue = _add_issue(issue_only, report_date + timedelta(days=93))
+
+            report = ThirtySixtyNinetyReport(filters=None, color_intensity=50)
+            result, _ = report.generate_report(report_date, "json", include_first_phase=False)
+
+            assert _placed(result, work) == {"60": [("other", milestone.name)]}
+            assert _placed(result, issue_only) == {"90": [("work_issue", last_day_issue.title)]}
