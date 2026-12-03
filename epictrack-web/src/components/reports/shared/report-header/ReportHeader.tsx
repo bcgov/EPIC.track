@@ -1,4 +1,5 @@
 import { useState, FC } from "react";
+import dayjs from "dayjs";
 import { Alert, Box, Button, FormLabel, Grid, Tooltip } from "@mui/material";
 import InfoIcon from "@mui/icons-material/Info";
 import { dateUtils } from "../../../../utils";
@@ -13,14 +14,13 @@ const GenerateIcon: FC<IconProps> = Icons["GenerateIcon"];
 const DownloadIcon: FC<IconProps> = Icons["DownloadIcon"];
 
 const ReportHeader = ({ ...props }) => {
-  const [dateSelected, setDateSelected] = useState<boolean>(false);
   const [showAlert, setShowAlert] = useState<boolean>(false);
 
   const STALE_DATE_BANNER =
     "Currently EPIC.track only contains EA Act (2018) data and can't produce reports dated before January 2020";
 
   const validateDate = (callback: () => void) => {
-    if (!dateSelected) {
+    if (!props.reportDate) {
       setShowAlert(true);
       return;
     }
@@ -48,9 +48,11 @@ const ReportHeader = ({ ...props }) => {
         </Grid>
         <Grid item sm={2}>
           <TrackDatePicker
+            value={props.reportDate ? dayjs(props.reportDate) : null}
             onChange={(dateVal: any) => {
-              const formattedDate = dateUtils.formatDate(dateVal.$d);
-              setDateSelected(Boolean(formattedDate));
+              const formattedDate = dateVal
+                ? dateUtils.formatDate(dateVal.$d)
+                : "";
               props.setReportDate(formattedDate);
               if (formattedDate) setShowAlert(false);
             }}

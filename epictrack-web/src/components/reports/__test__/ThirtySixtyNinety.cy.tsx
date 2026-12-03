@@ -67,6 +67,10 @@ describe("30-60-90 Report", () => {
       .should("deep.equal", { report_date: REPORT_DATE, first_phase: false });
   });
 
+  it("starts on today's date", () => {
+    cy.get("#ReportDate").should("have.value", REPORT_DATE);
+  });
+
   it("heads each section with its days, dates and work count", () => {
     generate();
 

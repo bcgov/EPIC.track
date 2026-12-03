@@ -50,7 +50,10 @@ export default function AnticipatedEAOSchedule() {
   const [showReportDateBanner, setShowReportDateBanner] =
     React.useState<boolean>(false);
   const [selectedTab, setSelectedTab] = React.useState(0);
-  const [reportDate, setReportDate] = React.useState<string>();
+  // Today, so a report for today needs only Generate
+  const [reportDate, setReportDate] = React.useState<string>(() =>
+    dateUtils.formatDate(new Date().toISOString()),
+  );
   const [resultStatus, setResultStatus] = React.useState<string>();
   const [typeFilter, setTypeFilter] = React.useState<string[]>([]);
   const [selectedTypes, setSelectedTypes] = React.useState<string[]>([]);
@@ -171,6 +174,7 @@ export default function AnticipatedEAOSchedule() {
       <Grid item sm={12}>
         {" "}
         <ReportHeader
+          reportDate={reportDate}
           setReportDate={setReportDate}
           setIncludeFirstPhase={setIncludeFirstPhase}
           includeFirstPhase={includeFirstPhase}

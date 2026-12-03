@@ -38,7 +38,10 @@ const DownloadIcon: React.FC<IconProps> = Icons["DownloadIcon"];
 
 export default function ResourceForecast() {
   const [includeFirstPhase, setIncludeFirstPhase] = useState<boolean>(false);
-  const [reportDate, setReportDate] = useState<string>("");
+  // Today, so a report for today needs only Generate
+  const [reportDate, setReportDate] = useState<string>(() =>
+    dateUtils.formatDate(new Date().toISOString()),
+  );
   const [showReportDateBanner, setShowReportDateBanner] =
     useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -456,6 +459,7 @@ export default function ResourceForecast() {
     >
       <Grid item sm={12}>
         <ReportHeader
+          reportDate={reportDate}
           setReportDate={setReportDate}
           fetchReportData={fetchReportData}
           downloadPDFReport={downloadPDFReport}
