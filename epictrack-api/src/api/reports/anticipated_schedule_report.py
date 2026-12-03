@@ -486,14 +486,10 @@ class EAAnticipatedScheduleReport(ReportFactory):
             "report_date": report_date,
         }
         template = self.generate_template()
-        # Calls out to the common services document generation service. Make sure your envs are set properly.
-        try:
-            report_client = CDOGClient()
-            report = report_client.generate_document(self.report_title, jsonify(api_payload).json, template)
-        except EnvironmentError as e:
-            # Fall through to return empty response if CDOGClient fails, but log the error
-            current_app.logger.error(f"Error initializing CDOGClient: {e}.")
-            return {}, None
+        # Calls out to the common services document generation service (CDOGS).
+        # Without its settings CDOGClient raises, so the API answers with an error, not "no content"
+        report_client = CDOGClient()
+        report = report_client.generate_document(self.report_title, jsonify(api_payload).json, template)
 
         current_app.logger.info(f"Generated {self.report_title} report for {report_date}")
         return report, f"{self.report_title}_{report_date:%Y_%m_%d}.pdf"

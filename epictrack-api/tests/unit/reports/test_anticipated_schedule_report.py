@@ -12,10 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Test suite for EAAnticipatedScheduleReport."""
+import os
 from collections import namedtuple
 from datetime import datetime
 from unittest.mock import patch
 
+import pytest
 from flask import g
 from pytz import utc
 
@@ -26,6 +28,7 @@ from tests.utilities.factory_utils import (
 
 
 REPORT_DATE = datetime(2026, 12, 3, tzinfo=utc)
+CDOGS_SETTINGS = ("CDOGS_API_ENDPOINT", "CDOGS_TOKEN_END_POINT", "CDOGS_CLIENT_ID", "CDOGS_CLIENT_SECRET")
 
 
 def _add_issue(work, title, updates=(), **fields):
@@ -195,3 +198,33 @@ class TestGenerateReport:
             )
 
             assert _generate(report, [_item(report, work, "EA Certificate Referrals")]) == {}
+
+
+class TestGenerateReportFile:
+    """The PDF, which the common document generation service (CDOGS) builds."""
+
+    def test_returns_the_pdf_under_the_report_name(self, app, db):
+        """The PDF comes back with the file name the web saves it under."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            work = factory_work_model()
+            report = EAAnticipatedScheduleReport(filters=None, color_intensity=None)
+
+            with patch.object(report, "_fetch_data", return_value=[_item(report, work, "EA Certificate Referrals")]), \
+                    patch("api.reports.anticipated_schedule_report.CDOGClient") as client:
+                client.return_value.generate_document.return_value = b"%PDF"
+                result = report.generate_report(REPORT_DATE, "file", include_first_phase=False)
+
+            assert result == (b"%PDF", "Anticipated EA Referral Schedule_2026_12_03.pdf")
+
+    def test_a_pdf_without_the_service_settings_is_an_error(self, app, db):
+        """Without the CDOGS settings the report raises, so the API answers with an error, not "no content"."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            work = factory_work_model()
+            report = EAAnticipatedScheduleReport(filters=None, color_intensity=None)
+
+            with patch.dict(os.environ, dict.fromkeys(CDOGS_SETTINGS, "")), \
+                    patch.object(report, "_fetch_data", return_value=[_item(report, work, "EA Certificate Referrals")]), \
+                    pytest.raises(EnvironmentError):
+                report.generate_report(REPORT_DATE, "file", include_first_phase=False)
