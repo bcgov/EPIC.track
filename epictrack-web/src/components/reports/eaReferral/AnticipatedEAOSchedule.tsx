@@ -1,68 +1,57 @@
-import React from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Container } from "@mui/system";
 import {
-  Accordion,
-  AccordionDetails,
-  AccordionSummary,
   Alert,
   Autocomplete,
-  Box,
-  Chip,
-  FormLabel,
   Grid,
   Skeleton,
-  Tab,
-  Table,
-  TableBody,
-  TableCell,
-  TableRow,
-  Tabs,
   TextField,
   Typography,
 } from "@mui/material";
-import ArrowForwardIosSharpIcon from "@mui/icons-material/ArrowForwardIosSharp";
 import ReportService from "../../../services/reportService";
 import {
   RESULT_STATUS,
   REPORT_TYPE,
-  DISPLAY_DATE_FORMAT,
   COMMON_ERROR_MESSAGE,
 } from "../../../constants/application-constant";
 import { dateUtils } from "../../../utils";
 import ReportHeader from "../shared/report-header/ReportHeader";
 import { ETReportContainer } from "../../shared";
-import { staleLevel } from "utils/uiUtils";
-import { Palette } from "styles/theme";
-import { isDecisionCategory } from "api/events";
 import { showNotification } from "components/shared/notificationProvider";
+import {
+  ReportSection,
+  ReportToolbar,
+} from "../shared/report-card/reportLayout";
+import useExpanded from "../shared/report-card/useExpanded";
+import ReferralCard from "./ReferralCard";
+import { ReferralGroup } from "./referralItem";
+
+interface ReportData {
+  data: ReferralGroup[];
+}
 
 const NO_RECORDS_MESSAGE = "No records to download";
 
-interface Group {
-  group: string;
-  items: any[];
-}
-
-interface ReportData {
-  data: Group[];
-}
+/** An id for a group's heading, made from its name. */
+const headingId = (group: string) =>
+  `${group.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-heading`;
 
 export default function AnticipatedEAOSchedule() {
-  const [includeFirstPhase, setIncludeFirstPhase] =
-    React.useState<boolean>(false);
-  const [reports, setReports] = React.useState<Group[]>([]);
+  const [includeFirstPhase, setIncludeFirstPhase] = useState<boolean>(false);
+  const [reports, setReports] = useState<ReferralGroup[]>([]);
   const [showReportDateBanner, setShowReportDateBanner] =
-    React.useState<boolean>(false);
-  const [selectedTab, setSelectedTab] = React.useState(0);
+    useState<boolean>(false);
   // Today, so a report for today needs only Generate
-  const [reportDate, setReportDate] = React.useState<string>(() =>
+  const [reportDate, setReportDate] = useState<string>(() =>
     dateUtils.formatDate(new Date().toISOString()),
   );
-  const [resultStatus, setResultStatus] = React.useState<string>();
-  const [typeFilter, setTypeFilter] = React.useState<string[]>([]);
-  const [selectedTypes, setSelectedTypes] = React.useState<string[]>([]);
+  // The date of the report on screen, which the picker can move away from
+  const [shownDate, setShownDate] = useState<string>();
+  const [resultStatus, setResultStatus] = useState<string>();
+  const [hiddenTypes, setHiddenTypes] = useState<string[]>([]);
+  const { expanded, toggle, expandAll, collapseAll } = useExpanded();
 
-  React.useEffect(() => {
+  useEffect(() => {
     const diff = dateUtils.diff(
       reportDate || "",
       new Date(2019, 11, 19).toISOString(),
@@ -71,14 +60,7 @@ export default function AnticipatedEAOSchedule() {
     setShowReportDateBanner(diff < 0 && !Number.isNaN(diff));
   }, [reportDate]);
 
-  React.useEffect(() => {
-    if (reports) {
-      const filterTypes: string[] = reports.map((report) => report.group);
-      setTypeFilter(filterTypes);
-    }
-  }, [reports]);
-
-  const fetchReportData = React.useCallback(async () => {
+  const fetchReportData = useCallback(async () => {
     setResultStatus(RESULT_STATUS.LOADING);
     try {
       const reportData = await ReportService.fetchReportData(
@@ -88,28 +70,26 @@ export default function AnticipatedEAOSchedule() {
           first_phase: includeFirstPhase,
         },
       );
-      setResultStatus(RESULT_STATUS.LOADED);
-      if (reportData.status === 200) {
-        const reports = reportData.data as ReportData;
-        setReports(reports.data);
-      }
-
       if (reportData.status === 204) {
         setResultStatus(RESULT_STATUS.NO_RECORD);
+        return;
       }
-    } catch (error) {
+      setReports((reportData.data as ReportData).data);
+      setShownDate(reportDate);
+      setResultStatus(RESULT_STATUS.LOADED);
+    } catch {
       setResultStatus(RESULT_STATUS.ERROR);
     }
   }, [reportDate, includeFirstPhase]);
 
-  const downloadPDFReport = React.useCallback(async () => {
+  const downloadPDFReport = useCallback(async () => {
     try {
       const binaryResponse = await ReportService.downloadPDF(
         REPORT_TYPE.EA_REFERRAL,
         {
           report_date: reportDate,
           // The API leaves the hidden types out of the PDF
-          filters: selectedTypes.length > 0 ? { exclude: selectedTypes } : {},
+          filters: hiddenTypes.length > 0 ? { exclude: hiddenTypes } : {},
           first_phase: includeFirstPhase,
         },
       );
@@ -133,48 +113,25 @@ export default function AnticipatedEAOSchedule() {
     } catch {
       showNotification(COMMON_ERROR_MESSAGE, { type: "error" });
     }
-  }, [includeFirstPhase, reportDate, selectedTypes]);
+  }, [includeFirstPhase, reportDate, hiddenTypes]);
 
-  const handleTabChange = (event: React.SyntheticEvent, newValue: number) => {
-    setSelectedTab(newValue);
-  };
-  interface TabPanelProps {
-    children?: React.ReactNode;
-    dir?: string;
-    index: number;
-    value: number;
-  }
+  // Hidden types stay choosable on a report without them, so the picker never holds a value it can't show
+  const typeOptions = Array.from(
+    new Set([...reports.map((report) => report.group), ...hiddenTypes]),
+  );
+  const shownGroups = reports.filter(
+    (report) => !hiddenTypes.includes(report.group),
+  );
 
-  function TabPanel(props: TabPanelProps) {
-    const { children, value, index, ...other } = props;
-
-    return (
-      <div
-        role="tabpanel"
-        hidden={value !== index}
-        id={`full-width-tabpanel-${index}`}
-        aria-labelledby={`full-width-tab-${index}`}
-        {...other}
-      >
-        {value === index && (
-          <Box sx={{ p: 3 }}>
-            <Typography>{children}</Typography>
-          </Box>
-        )}
-      </div>
-    );
-  }
   return (
     <ETReportContainer
       direction="row"
       justifyContent="flex-start"
       alignItems="flex-start"
       container
-      columnSpacing={2}
-      rowSpacing={2}
+      rowSpacing={3}
     >
       <Grid item sm={12}>
-        {" "}
         <ReportHeader
           reportDate={reportDate}
           setReportDate={setReportDate}
@@ -186,254 +143,67 @@ export default function AnticipatedEAOSchedule() {
           loading={resultStatus === RESULT_STATUS.LOADING}
         />
       </Grid>
-      {reports && reports.length > 0 && (
-        <>
-          <Grid
-            item
-            sm={0.95}
-            sx={{ margin: ".5rem 0 0 2.5rem ", alignContent: "center" }}
-          >
-            <FormLabel>Select Type to Hide</FormLabel>
-          </Grid>
-          <Grid item sm={1.75}>
-            <Autocomplete
-              sx={{
-                [`& .MuiInputBase-root`]: {
-                  padding: "5px",
-                  border: "2px solid",
-                  borderColor: Palette.neutral.accent.light,
-                  borderRadius: "4px",
-                },
-              }}
-              autoFocus
-              multiple
-              value={selectedTypes}
-              onChange={(e, value) => {
-                setSelectedTypes(value);
-              }}
-              options={typeFilter}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  variant="standard"
-                  InputProps={{
-                    ...params.InputProps,
-                    disableUnderline: true,
-                  }}
-                />
-              )}
-            />
-          </Grid>
-        </>
-      )}
-      <Grid item sm={12}>
-        {resultStatus === RESULT_STATUS.LOADED &&
-          reports &&
-          reports
-            .filter((report) => {
-              const groupName = report.group;
-              return !selectedTypes.includes(groupName);
-            })
-            .map((group, index) => {
-              const groupName = group.group;
-              const items = group.items;
-              return (
-                <>
-                  <Accordion
-                    key={index}
-                    sx={{ mt: "15px", bgcolor: "rgba(0, 0, 0, .03)" }}
-                    square
-                    disableGutters
-                    defaultExpanded
-                    expanded
-                    elevation={0}
-                  >
-                    <AccordionSummary expandIcon={<ArrowForwardIosSharpIcon />}>
-                      <Typography>{groupName}</Typography>
-                    </AccordionSummary>
-                    <AccordionDetails>
-                      {items.map((item, itemIndex) => {
-                        return (
-                          <Accordion key={itemIndex} elevation={0}>
-                            <AccordionSummary
-                              expandIcon={<ArrowForwardIosSharpIcon />}
-                            >
-                              <Typography>
-                                <Chip
-                                  style={{
-                                    marginRight: "0.5rem",
-                                    borderRadius: "4px",
-                                    fontSize: "12px",
-                                    width: "100px",
-                                    ...staleLevel(item["staleness"]),
-                                  }}
-                                  label={
-                                    <>
-                                      <b>
-                                        {item["date_updated"]
-                                          ? dateUtils.formatDate(
-                                              item["date_updated"],
-                                              DISPLAY_DATE_FORMAT,
-                                            )
-                                          : "Needs Status"}
-                                      </b>
-                                    </>
-                                  }
-                                />
-                                {item["project_name"]}
-                              </Typography>
-                            </AccordionSummary>
-                            <AccordionDetails>
-                              <Tabs
-                                id={itemIndex.toString()}
-                                onChange={handleTabChange}
-                                value={selectedTab}
-                              >
-                                <Tab label="Basic" />
-                                <Tab label="Project Description" />
-                                <Tab label="Anticipated Referral Date/Next PCP/Status" />
-                              </Tabs>
-                              <TabPanel value={selectedTab} index={0}>
-                                <Table>
-                                  <TableBody>
-                                    {item["proponent"] && (
-                                      <TableRow>
-                                        <TableCell>Proponent</TableCell>
-                                        <TableCell>
-                                          {item["proponent"]}
-                                        </TableCell>
-                                      </TableRow>
-                                    )}
-                                    <TableRow>
-                                      <TableCell>Region</TableCell>
-                                      <TableCell>{item["region"]}</TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                      <TableCell>Location</TableCell>
-                                      <TableCell>{item["location"]}</TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                      <TableCell>EA Type</TableCell>
-                                      <TableCell>{item["ea_type"]}</TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                      <TableCell>
-                                        Decision to be made by
-                                      </TableCell>
-                                      <TableCell>
-                                        {isDecisionCategory(
-                                          item["category_type"],
-                                        ) && item["minister"]
-                                          ? item["decision_by"] +
-                                            ", " +
-                                            item["minister"]
-                                          : item["decision_by"]}
-                                      </TableCell>
-                                    </TableRow>
-                                  </TableBody>
-                                </Table>
-                              </TabPanel>
-                              <TabPanel value={selectedTab} index={1}>
-                                {item["report_description"] && (
-                                  <>
-                                    <b>Work Description:</b>{" "}
-                                    {item["report_description"]}
-                                    <Box sx={{ height: 20 }} />
-                                  </>
-                                )}
-                                <b>Project Description:</b>{" "}
-                                {item["project_description"]}
-                              </TabPanel>
-                              <TabPanel value={selectedTab} index={2}>
-                                <Table>
-                                  <TableBody>
-                                    <TableRow>
-                                      <TableCell>
-                                        {item["anticipated_date_label"]}
-                                      </TableCell>
-                                      <TableCell>
-                                        {dateUtils.formatDate(
-                                          item["referral_date"],
-                                          DISPLAY_DATE_FORMAT,
-                                        )}
-                                      </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                      <TableCell>Updated Date</TableCell>
-                                      <TableCell>
-                                        {item["date_updated"]
-                                          ? dateUtils.formatDate(
-                                              item["date_updated"],
-                                              DISPLAY_DATE_FORMAT,
-                                            )
-                                          : ""}
-                                      </TableCell>
-                                    </TableRow>
-                                    {item["next_pecp_date"] && (
-                                      <TableRow>
-                                        <TableCell>Next PECP Date</TableCell>
-                                        <TableCell>
-                                          {dateUtils.formatDate(
-                                            item["next_pecp_date"],
-                                            DISPLAY_DATE_FORMAT,
-                                          )}
-                                        </TableCell>
-                                      </TableRow>
-                                    )}
-                                    {item["next_pecp_title"] && (
-                                      <TableRow>
-                                        <TableCell>PECP Title</TableCell>
-                                        <TableCell>
-                                          {item["next_pecp_title"]}
-                                        </TableCell>
-                                      </TableRow>
-                                    )}
-                                    {item["next_pecp_short_description"] !==
-                                      null && (
-                                      <TableRow>
-                                        <TableCell>PECP Description</TableCell>
-                                        <TableCell>
-                                          {item["next_pecp_short_description"]}
-                                        </TableCell>
-                                      </TableRow>
-                                    )}
-                                    <TableRow>
-                                      <TableCell>Status</TableCell>
-                                      <TableCell>
-                                        {item["additional_info"]}
-                                      </TableCell>
-                                    </TableRow>
-                                    {item["work_issues"] &&
-                                      (item["work_issues"] as any[]).map(
-                                        (issue, issueIndex) => {
-                                          if (issue.is_high_priority) {
-                                            return (
-                                              <TableRow key={issueIndex}>
-                                                <TableCell>
-                                                  High Profile Issue
-                                                </TableCell>
-                                                <TableCell>
-                                                  <b>{issue.title}</b>:
-                                                  {issue.description}
-                                                </TableCell>
-                                              </TableRow>
-                                            );
-                                          }
-                                          return null;
-                                        },
-                                      )}
-                                  </TableBody>
-                                </Table>
-                              </TabPanel>
-                            </AccordionDetails>
-                          </Accordion>
-                        );
-                      })}
-                    </AccordionDetails>
-                  </Accordion>
-                </>
-              );
-            })}
+      {/* Lined up with the header's padding */}
+      <Grid item sm={12} sx={{ px: "2.5rem" }}>
+        {resultStatus === RESULT_STATUS.LOADED && (
+          <>
+            <ReportToolbar
+              shownDate={shownDate}
+              onExpandAll={() =>
+                expandAll(
+                  shownGroups.flatMap((group) =>
+                    group.items.map((item) => String(item.work_id)),
+                  ),
+                )
+              }
+              onCollapseAll={collapseAll}
+            >
+              <Autocomplete
+                multiple
+                size="small"
+                limitTags={2}
+                options={typeOptions}
+                value={hiddenTypes}
+                onChange={(_event, value) => setHiddenTypes(value)}
+                sx={{ minWidth: 280 }}
+                renderInput={(params) => (
+                  <TextField {...params} label="Hide types" />
+                )}
+              />
+            </ReportToolbar>
+            {/* The PDF's note under its title */}
+            <Typography variant="body2" color="text.secondary">
+              *Anticipated decision dates subject to change
+            </Typography>
+            {shownGroups.length === 0 && (
+              <Typography color="text.secondary" sx={{ mt: 4 }}>
+                Every type is hidden
+              </Typography>
+            )}
+            {shownGroups.map((group) => (
+              <ReportSection
+                key={group.group}
+                headingId={headingId(group.group)}
+                title={group.group}
+                count={group.items.length}
+              >
+                {group.items.map((item) => {
+                  const cardKey = String(item.work_id);
+                  return (
+                    <ReferralCard
+                      key={cardKey}
+                      cardKey={cardKey}
+                      item={item}
+                      reportDate={shownDate}
+                      expanded={expanded.has(cardKey)}
+                      onToggle={toggle}
+                    />
+                  );
+                })}
+              </ReportSection>
+            ))}
+          </>
+        )}
 
         {resultStatus === RESULT_STATUS.NO_RECORD && (
           <Container>

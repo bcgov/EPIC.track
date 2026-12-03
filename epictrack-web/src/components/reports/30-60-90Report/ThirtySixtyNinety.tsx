@@ -1,19 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Container } from "@mui/system";
-import {
-  Alert,
-  Box,
-  Button,
-  Grid,
-  Skeleton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Alert, Grid, Skeleton } from "@mui/material";
 import ReportService from "../../../services/reportService";
 import {
   RESULT_STATUS,
   REPORT_TYPE,
-  DISPLAY_DATE_FORMAT,
   StalenessEnum,
   REPORT_STALENESS_THRESHOLD,
   COMMON_ERROR_MESSAGE,
@@ -24,8 +15,12 @@ import { ETReportContainer } from "../../shared";
 import stalenessSettingsService from "services/stalenessSettingsService";
 import { StalenessSettings } from "models/settings";
 import { showNotification } from "components/shared/notificationProvider";
-import { Palette } from "styles/theme";
-import WorkCard, { StalenessDot } from "./WorkCard";
+import {
+  ReportSection,
+  ReportToolbar,
+} from "../shared/report-card/reportLayout";
+import useExpanded from "../shared/report-card/useExpanded";
+import WorkCard from "./WorkCard";
 import { ReportGroup, StalenessThresholds, sectionRange } from "./reportItem";
 
 interface Period {
@@ -36,18 +31,12 @@ interface ReportData {
   data: Period;
 }
 
-const LEGEND: [StalenessEnum, string][] = [
-  [StalenessEnum.GOOD, "Updated recently"],
-  [StalenessEnum.WARN, "Update due soon"],
-  [StalenessEnum.CRITICAL, "Update overdue or missing"],
-];
-
 export default function ThirtySixtyNinety() {
   const [includeFirstPhase, setIncludeFirstPhase] = useState<boolean>(false);
   const [reports, setReports] = useState<Period>();
   const [showReportDateBanner, setShowReportDateBanner] =
     useState<boolean>(false);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const { expanded, toggle, expandAll, collapseAll } = useExpanded();
   const [issueStalenessSettings, setIssueStalenessSettings] =
     useState<StalenessSettings>();
   // Today, so a report for today needs only Generate
@@ -141,25 +130,11 @@ export default function ThirtySixtyNinety() {
     }
   }, [includeFirstPhase, reportDate]);
 
-  const toggleWork = useCallback((workKey: string) => {
-    setExpanded((keys) => {
-      const next = new Set(keys);
-      if (next.has(workKey)) {
-        next.delete(workKey);
-      } else {
-        next.add(workKey);
-      }
-      return next;
-    });
-  }, []);
-
-  const expandAll = () =>
-    setExpanded(
-      new Set(
-        Object.values(reports ?? {}).reduce<string[]>(
-          (keys, groups) => keys.concat(groups.map((g) => String(g.group))),
-          [],
-        ),
+  const expandEveryWork = () =>
+    expandAll(
+      Object.values(reports ?? {}).reduce<string[]>(
+        (keys, groups) => keys.concat(groups.map((g) => String(g.group))),
+        [],
       ),
     );
 
@@ -187,99 +162,37 @@ export default function ThirtySixtyNinety() {
       <Grid item sm={12} sx={{ px: "2.5rem" }}>
         {resultStatus === RESULT_STATUS.LOADED && reports && (
           <>
-            <Stack
-              direction="row"
-              alignItems="center"
-              flexWrap="wrap"
-              gap={2}
-              sx={{ mb: 1 }}
-            >
-              <Typography fontWeight="bold">
-                Report for{" "}
-                {shownDate &&
-                  dateUtils.formatDate(shownDate, DISPLAY_DATE_FORMAT)}
-              </Typography>
-              {LEGEND.map(([staleness, label]) => (
-                <Stack
-                  key={staleness}
-                  direction="row"
-                  spacing={1}
-                  alignItems="center"
-                >
-                  <StalenessDot staleness={staleness} />
-                  <Typography variant="body2" color="text.secondary">
-                    {label}
-                  </Typography>
-                </Stack>
-              ))}
-              <Box sx={{ ml: "auto" }}>
-                <Button size="small" onClick={expandAll}>
-                  Expand all
-                </Button>
-                <Button size="small" onClick={() => setExpanded(new Set())}>
-                  Collapse all
-                </Button>
-              </Box>
-            </Stack>
+            <ReportToolbar
+              shownDate={shownDate}
+              onExpandAll={expandEveryWork}
+              onCollapseAll={collapseAll}
+            />
             {Object.keys(reports).map((section) => {
               const groups = reports[section];
               return (
-                <Box
+                <ReportSection
                   key={section}
-                  component="section"
-                  aria-labelledby={`${section}-day-heading`}
-                  sx={{ mt: 4 }}
+                  headingId={`${section}-day-heading`}
+                  title={`${section} days`}
+                  subtitle={sectionRange(section, shownDate)}
+                  count={groups.length}
+                  emptyText="No works in this period"
                 >
-                  <Stack
-                    direction="row"
-                    alignItems="baseline"
-                    spacing={2}
-                    sx={{
-                      pb: 1,
-                      mb: 1.5,
-                      borderBottom: `2px solid ${Palette.neutral.bg.dark}`,
-                    }}
-                  >
-                    <Typography
-                      id={`${section}-day-heading`}
-                      component="h2"
-                      variant="h6"
-                      fontWeight="bold"
-                    >
-                      {section} days
-                    </Typography>
-                    <Typography color="text.secondary">
-                      {sectionRange(section, shownDate)}
-                    </Typography>
-                    <Typography
-                      color="text.secondary"
-                      fontWeight="bold"
-                      sx={{ ml: "auto" }}
-                    >
-                      {groups.length} {groups.length === 1 ? "work" : "works"}
-                    </Typography>
-                  </Stack>
-                  {groups.length === 0 && (
-                    <Typography color="text.secondary">
-                      No works in this period
-                    </Typography>
-                  )}
                   {groups.map((group) => {
                     const workKey = String(group.group);
-                    const item = group.items[0];
                     return (
                       <WorkCard
                         key={workKey}
                         workKey={workKey}
-                        item={item}
+                        item={group.items[0]}
                         reportDate={shownDate}
                         expanded={expanded.has(workKey)}
-                        onToggle={toggleWork}
+                        onToggle={toggle}
                         issueThresholds={issueThresholds}
                       />
                     );
                   })}
-                </Box>
+                </ReportSection>
               );
             })}
           </>

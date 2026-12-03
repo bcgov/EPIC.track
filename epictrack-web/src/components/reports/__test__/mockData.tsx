@@ -1,149 +1,3 @@
-import { faker } from "@faker-js/faker";
-
-type WorkIssue = {
-  expected_resolution_date: string;
-  id: number;
-  is_active: boolean;
-  is_high_priority: boolean;
-  is_resolved: boolean;
-  latest_update: {
-    approved_by: string;
-    description: string;
-    id: number;
-    is_active: boolean;
-    is_approved: boolean;
-    posted_date: string;
-    work_issue_id: number;
-  };
-  start_date: string;
-  title: string;
-  work_id: number;
-};
-
-type WorkItem = {
-  actual_date: string | null;
-  anticipated_date_label: string | null;
-  anticipated_decision_date: string;
-  decision_information: string | null;
-  event_configuration_id: number;
-  event_date: string;
-  event_description: string | null;
-  event_id: number;
-  event_title: string;
-  event_type: string;
-  event_type_id: number;
-  milestone_id: number;
-  oldest_update: string | null;
-  pecp_explanation: string | null;
-  project_id: number;
-  project_name: string;
-  sl_no: number;
-  status_date_updated: string | null;
-  status_staleness: "LOW" | "MODERATE" | "CRITICAL";
-  work_id: number;
-  work_issues: WorkIssue[];
-  work_report_title: string;
-  work_short_description: string;
-  work_status_text: string | null;
-};
-
-type Group = {
-  group: string | number;
-  items: WorkItem[];
-};
-
-type ReportDataAS = {
-  data: Group[];
-};
-
-function randomStatusStaleness(): "LOW" | "MODERATE" | "CRITICAL" {
-  const options = ["LOW", "MODERATE", "CRITICAL"] as const;
-  return faker.helpers.arrayElement(options);
-}
-
-function randomEventType() {
-  const types = [
-    { event_type: "decision_referral", event_type_id: 14 },
-    { event_type: "review_meeting", event_type_id: 20 },
-    { event_type: "final_assessment", event_type_id: 30 },
-  ];
-  return faker.helpers.arrayElement(types);
-}
-
-function createWorkIssue(workId: number): WorkIssue {
-  const startDate = faker.date.past({ years: 1 });
-  const postedDate = faker.date.between({ from: startDate, to: new Date() });
-  return {
-    expected_resolution_date: faker.date.future().toISOString(),
-    id: faker.number.int(1000),
-    is_active: true,
-    is_high_priority: faker.datatype.boolean(),
-    is_resolved: faker.datatype.boolean(),
-    latest_update: {
-      approved_by: `${faker.string.alphanumeric(5)}@example.com`,
-      description: faker.lorem.paragraph(),
-      id: faker.number.int(1000),
-      is_active: true,
-      is_approved: true,
-      posted_date: postedDate.toISOString(),
-      work_issue_id: faker.number.int(1000),
-    },
-    start_date: startDate.toISOString(),
-    title: faker.lorem.words(3),
-    work_id: workId,
-  };
-}
-
-function createItem(workId: number, slNo: number): WorkItem {
-  const eventType = randomEventType();
-  const eventDate = faker.date.future();
-  const statusDateUpdated = faker.date.between({
-    from: new Date(),
-    to: eventDate,
-  });
-  const numIssues = faker.number.int({ min: 0, max: 2 });
-  const workIssues = Array.from({ length: numIssues }, () =>
-    createWorkIssue(workId),
-  );
-
-  return {
-    actual_date: faker.datatype.boolean()
-      ? faker.date.past().toISOString()
-      : null,
-    anticipated_decision_date: eventDate.toISOString(),
-    anticipated_date_label: faker.datatype.boolean()
-      ? "Referral Date"
-      : "Decision Date",
-    decision_information: faker.datatype.boolean()
-      ? faker.date.future().toISOString().slice(0, 10) + " Decision Info"
-      : null,
-    event_configuration_id: faker.number.int(50000),
-    event_date: eventDate.toISOString(),
-    event_description: faker.datatype.boolean() ? faker.lorem.sentence() : null,
-    event_id: faker.number.int(10000),
-    event_title: faker.lorem.words(3),
-    event_type: eventType.event_type,
-    event_type_id: eventType.event_type_id,
-    milestone_id: faker.number.int({ min: 1, max: 10 }),
-    oldest_update: faker.datatype.boolean()
-      ? faker.date.past().toISOString()
-      : null,
-    pecp_explanation: null,
-    project_id: faker.number.int(500),
-    project_name: faker.company.name(),
-    sl_no: slNo,
-    status_date_updated: statusDateUpdated.toISOString(),
-    status_staleness: randomStatusStaleness(),
-    work_id: workId,
-    work_issues: workIssues,
-    work_report_title: faker.lorem.words(4),
-    work_short_description: faker.lorem.sentences(2),
-    work_status_text: faker.datatype.boolean()
-      ? faker.lorem.sentences(2)
-      : null,
-  };
-}
-
 // The 30-60-90 as the API sends it: top-level dates as RFC 1123 strings, issue dates as ISO.
 const gmt = (isoDate: string) => new Date(isoDate).toUTCString();
 
@@ -334,23 +188,159 @@ export function generateMock306090ReportData() {
   };
 }
 
-function createASGroup(groupName: string, numItems: number): Group {
-  const items = Array.from({ length: numItems }, (_, idx) =>
-    createItem(idx + 1, idx + 1),
-  );
-  return { group: groupName, items };
+// The referral schedule as the API sends it: top-level dates as RFC 1123 strings
+type ReferralWork = {
+  workId: number;
+  group: string;
+  projectName: string;
+  referralDate: string;
+  // Fields that differ from the defaults below
+  fields?: Record<string, unknown>;
+};
+
+const referralIssue = (
+  id: number,
+  title: string,
+  description: string | null,
+  isHighPriority = true,
+) => ({
+  id,
+  title,
+  description,
+  is_high_priority: isHighPriority,
+  created_at: "2026-06-18 07:00:00",
+  updated_at: "2026-11-20 07:00:00",
+});
+
+function referralItem(work: ReferralWork, slNo: number) {
+  return {
+    actual_date: null,
+    additional_info: `${work.projectName} status`,
+    amendment_title: work.projectName,
+    anticipated_date_label: "Decision Date",
+    anticipated_date_title: "Anticipated Exemption Order Decision",
+    anticipated_decision_date: gmt(work.referralDate),
+    category_type: 4,
+    date_updated: gmt("2026-11-30T08:00:00Z"),
+    decision_by: "Alex Lee",
+    ea_act: "Environmental Assessment Act (2018)",
+    ea_type: "Exemption Order",
+    event_id: work.workId * 10,
+    event_name: "Minister Decision",
+    group: work.group,
+    location: `${work.projectName} location`,
+    milestone_type: 14,
+    minister: null,
+    next_event_name: "Decision Package",
+    next_pecp_date: null,
+    next_pecp_number_of_days: 0,
+    next_pecp_phase_name: null,
+    next_pecp_short_description: null,
+    next_pecp_title: null,
+    notes: "",
+    project_description: `${work.projectName} project description`,
+    project_name: work.projectName,
+    proponent: `${work.projectName} Ltd.`,
+    referral_date: gmt(work.referralDate),
+    region: "Thompson-Nicola",
+    report_description: null,
+    sl_no: slNo,
+    staleness: "GOOD",
+    substitution_act: "None",
+    work_id: work.workId,
+    work_issues: [],
+    work_type: "Exemption Order Decision",
+    work_type_id: 6,
+    ...work.fields,
+  };
 }
+
+export const MOCK_AS_WORKS = {
+  referral: {
+    workId: 201,
+    group: "EA Certificate Referrals",
+    projectName: "Cedar Ridge Mine",
+    referralDate: "2027-01-15T08:00:00Z",
+    fields: {
+      anticipated_date_label: "Referral Date",
+      anticipated_date_title: "Anticipated EA Certificate Package",
+      category_type: 1,
+      decision_by: "Jordan Park - Associate Deputy Minister",
+      ea_type: "Assessment",
+      milestone_type: 5,
+      minister: "Pat Morgan",
+      next_event_name: "Referral to Ministers",
+      next_pecp_date: gmt("2027-02-01T08:00:00Z"),
+      next_pecp_number_of_days: 30,
+      next_pecp_phase_name: "Effects Assessment",
+      next_pecp_short_description: "Not printed",
+      next_pecp_title: "Not printed",
+      report_description: "Cedar Ridge Mine work description",
+      work_issues: [
+        referralIssue(1, "Water quality", "Water quality update"),
+        referralIssue(2, "Road access", null),
+        referralIssue(3, "Ordinary issue", "Ordinary update", false),
+      ],
+      work_type: "Assessment",
+      work_type_id: 1,
+    },
+  },
+  overdue: {
+    workId: 202,
+    group: "EA Certificate Referrals",
+    projectName: "Pine Valley Pipeline",
+    referralDate: "2026-11-30T08:00:00Z",
+    fields: {
+      additional_info: null,
+      anticipated_date_label: "Referral Date",
+      anticipated_date_title: "Anticipated EA Certificate Package",
+      category_type: 1,
+      date_updated: null,
+      location: null,
+      milestone_type: 5,
+      proponent: null,
+      staleness: "CRITICAL",
+      work_type_id: 1,
+    },
+  },
+  amendment: {
+    workId: 203,
+    group: "Amendment Decisions",
+    projectName: "Harbour Terminal",
+    referralDate: "2027-02-10T08:00:00Z",
+    fields: {
+      amendment_title: "Harbour Terminal - Berth Expansion",
+      anticipated_date_title: "Anticipated s.32(5) Amendment Decision",
+      date_updated: gmt("2026-11-26T08:00:00Z"),
+      ea_type: "s.32(5) Amendment",
+      minister: "Sam Rivera",
+      staleness: "WARN",
+      work_type: "s.32(5) Amendment Decision",
+      work_type_id: 7,
+    },
+  },
+  exemption: {
+    workId: 204,
+    group: "Exemption Order Decisions",
+    projectName: "Ridgeback Quarry",
+    referralDate: "2027-03-01T08:00:00Z",
+  },
+} satisfies Record<string, ReferralWork>;
 
 export const AS_GROUP_HEADERS = [
   "EA Certificate Referrals",
-  "EA Referrals & Decisions",
-  "Proposed Projects",
+  "Amendment Decisions",
+  "Exemption Order Decisions",
 ];
 
-export function generateMockASReportData(): ReportDataAS {
+export function generateMockASReportData() {
+  const works: ReferralWork[] = Object.values(MOCK_AS_WORKS);
   return {
-    data: AS_GROUP_HEADERS.map((groupName) =>
-      createASGroup(groupName, faker.number.int({ min: 1, max: 4 })),
-    ),
+    data: AS_GROUP_HEADERS.map((group) => ({
+      group,
+      items: works
+        .filter((work) => work.group === group)
+        .map((work, index) => referralItem(work, index + 1)),
+    })),
   };
 }
