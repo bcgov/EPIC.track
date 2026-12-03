@@ -78,4 +78,6 @@ class CDOGClient:  # pylint: disable=too-few-public-methods
         headers = {"content-type": "application/json", "Authorization": f"Bearer {self.access_token}"}
 
         report = requests.post(f'{self.api_url}/template/render', json=payload, headers=headers, timeout=300)
+        # A refused render, such as one without a token, is an error, not a PDF to save
+        report.raise_for_status()
         return report.content

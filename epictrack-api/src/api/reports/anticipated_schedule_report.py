@@ -284,10 +284,6 @@ class EAAnticipatedScheduleReport(ReportFactory):
         start = report_date - timedelta(days=7)
         end = report_date + timedelta(days=366)
 
-        # Get phase names to exclude
-        exclude_phase_names = []
-        if self.filters and "exclude" in self.filters:
-            exclude_phase_names = self.filters["exclude"]
         filters = [
             Work.is_active.is_(True),
             Event.anticipated_date.between(start, end),
@@ -308,8 +304,6 @@ class EAAnticipatedScheduleReport(ReportFactory):
                 WorkStateEnum.IN_PROGRESS.value,
                 WorkStateEnum.SUSPENDED.value
             ]),
-
-            ~WorkPhase.name.in_(exclude_phase_names)
         ]
         if not include_first_phase:
             filters.append(not_(WorkPhase.is_intake))
@@ -466,37 +460,21 @@ class EAAnticipatedScheduleReport(ReportFactory):
 
         works_list = []
         for work_id, item in works_map.items():
-            work_issues = db.session.query(WorkIssues).filter_by(work_id=work_id).all()
-            current_app.logger.debug(f"Work Issues: {work_issues}")
+            work_issues = self._get_work_issues(work_id)
             item_dict = item._asdict()
             item_dict['work_issues'] = work_issues
             item_dict['next_pecp_number_of_days'] = item.next_pecp_number_of_days
             item_dict['next_pecp_phase_name'] = item.next_pecp_phase_name
-            item_dict['notes'] = ""
-
-            # go through all the work issues, find the update and add the description to the issue
-            for issue in work_issues:
-                work_issue_updates = (
-                    db.session.query(WorkIssueUpdates)
-                    .filter_by(
-                        work_issue_id=issue.id,
-                        is_active=True,
-                        is_approved=True
-                    )
-                    .order_by(WorkIssueUpdates.updated_at.desc())
-                    .first()
-                )
-                if work_issue_updates:
-                    for work_issue in item_dict['work_issues']:
-                        if work_issue.id == issue.id:
-                            work_issue.description = work_issue_updates.description
-                            current_app.logger.debug(f"----Work title: {work_issue.title}")
-                            current_app.logger.debug(f"----Work description: {work_issue.description}")
-                            if work_issue.is_high_priority:
-                                item_dict['notes'] += f"{work_issue.title}: {work_issue.description} "
+            # The PDF's Notes: each open high profile issue with an approved update
+            item_dict['notes'] = "".join(
+                f"{issue.title}: {issue.description} "
+                for issue in work_issues
+                if issue.is_high_priority and getattr(issue, "description", None) is not None
+            )
             works_list.append(item_dict)
 
         data = self._format_data(works_list, self.report_title)
+        data = self._exclude_groups(data)
         data = self._update_staleness(data, report_date)
 
         if return_type == "json" or not data:
@@ -508,17 +486,46 @@ class EAAnticipatedScheduleReport(ReportFactory):
             "report_date": report_date,
         }
         template = self.generate_template()
-        # Calls out to the common services document generation service. Make sure your envs are set properly.
-        try:
-            report_client = CDOGClient()
-            report = report_client.generate_document(self.report_title, jsonify(api_payload).json, template)
-        except EnvironmentError as e:
-            # Fall through to return empty response if CDOGClient fails, but log the error
-            current_app.logger.error(f"Error initializing CDOGClient: {e}.")
-            return {}, None
+        # Calls out to the common services document generation service (CDOGS).
+        # Without its settings CDOGClient raises, so the API answers with an error, not "no content"
+        report_client = CDOGClient()
+        report = report_client.generate_document(self.report_title, jsonify(api_payload).json, template)
 
         current_app.logger.info(f"Generated {self.report_title} report for {report_date}")
         return report, f"{self.report_title}_{report_date:%Y_%m_%d}.pdf"
+
+    def _get_work_issues(self, work_id):
+        """The work's open issues, each with its latest approved update's text as its description if it has one"""
+        work_issues = (
+            db.session.query(WorkIssues)
+            .filter(
+                WorkIssues.work_id == work_id,
+                WorkIssues.is_active.is_(True),
+                WorkIssues.is_resolved.is_(False),
+                WorkIssues.is_deleted.is_(False),
+            )
+            .all()
+        )
+        for issue in work_issues:
+            # The latest by posted date, as the 30-60-90 picks it
+            latest_update = (
+                db.session.query(WorkIssueUpdates)
+                .filter(
+                    WorkIssueUpdates.work_issue_id == issue.id,
+                    WorkIssueUpdates.is_active.is_(True),
+                    WorkIssueUpdates.is_approved.is_(True),
+                )
+                .order_by(WorkIssueUpdates.posted_date.desc(), WorkIssueUpdates.id.desc())
+                .first()
+            )
+            if latest_update:
+                issue.description = latest_update.description
+        return work_issues
+
+    def _exclude_groups(self, data):
+        """Leave out the groups named in the exclude filter, which the web's Hide types picker sets"""
+        excluded = (self.filters or {}).get("exclude") or []
+        return [group for group in data if group["group"] not in excluded]
 
     def _resolve_duplicates(self, data):
         """Resolve duplicate referral/decision event items for a work"""

@@ -4,6 +4,7 @@ import {
   StalenessEnum,
 } from "../../../constants/application-constant";
 import { dateUtils } from "../../../utils";
+import { daysBetween } from "../shared/report-card/freshness";
 
 /** A work's main item, as the 30-60-90 API sends it. */
 export interface ReportItem {
@@ -38,10 +39,6 @@ export const dateLabel = (item: ReportItem) => {
 /** The date of an issue's latest approved update; an issue with none has no posted_date. */
 export const approvedUpdateDate = (issue: any): string | undefined =>
   issue.latest_update?.posted_date;
-
-/** Whole calendar days from one date to a later one, in local time. */
-const daysBetween = (from: string, to: string) =>
-  moment(to).startOf("day").diff(moment(from).startOf("day"), "days");
 
 // The report's last day: its 90-day section runs to day 93
 const LAST_REPORT_DAY = 93;
@@ -109,15 +106,6 @@ export const isOverdue = (item: ReportItem, reportDate?: string) =>
   item.event_type !== "work_issue" &&
   !item.actual_date &&
   dateUtils.isAfterDay(reportDate as string, item.event_date);
-
-/** How long since the oldest of the work's status and listed issue updates. */
-export const freshnessLabel = (oldest?: string, reportDate?: string) => {
-  if (!oldest || !reportDate) return "Needs status";
-  const days = daysBetween(oldest, reportDate);
-  if (days < 0) return "Updated after report date";
-  if (days === 0) return "Updated today";
-  return `Updated ${days} day${days === 1 ? "" : "s"} ago`;
-};
 
 /** The main item's details, labelled as the PDF labels them. */
 export const itemNote = (
