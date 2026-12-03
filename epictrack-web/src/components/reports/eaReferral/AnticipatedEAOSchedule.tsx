@@ -26,6 +26,7 @@ import {
   RESULT_STATUS,
   REPORT_TYPE,
   DISPLAY_DATE_FORMAT,
+  COMMON_ERROR_MESSAGE,
 } from "../../../constants/application-constant";
 import { dateUtils } from "../../../utils";
 import ReportHeader from "../shared/report-header/ReportHeader";
@@ -33,6 +34,9 @@ import { ETReportContainer } from "../../shared";
 import { staleLevel } from "utils/uiUtils";
 import { Palette } from "styles/theme";
 import { isDecisionCategory } from "api/events";
+import { showNotification } from "components/shared/notificationProvider";
+
+const NO_RECORDS_MESSAGE = "No records to download";
 
 interface Group {
   group: string;
@@ -58,7 +62,6 @@ export default function AnticipatedEAOSchedule() {
   const [typeFilter, setTypeFilter] = React.useState<string[]>([]);
   const [selectedTypes, setSelectedTypes] = React.useState<string[]>([]);
 
-  const FILENAME_PREFIX = "Anticipated_EA_Referral_Schedule";
   React.useEffect(() => {
     const diff = dateUtils.diff(
       reportDate || "",
@@ -101,37 +104,36 @@ export default function AnticipatedEAOSchedule() {
 
   const downloadPDFReport = React.useCallback(async () => {
     try {
-      fetchReportData();
-      let filtersToSend = {};
-
-      if (selectedTypes.length > 0) {
-        filtersToSend = { exclude: selectedTypes };
-      }
-      const binaryReponse = await ReportService.downloadPDF(
+      const binaryResponse = await ReportService.downloadPDF(
         REPORT_TYPE.EA_REFERRAL,
         {
           report_date: reportDate,
-          filters: filtersToSend,
+          // The API leaves the hidden types out of the PDF
+          filters: selectedTypes.length > 0 ? { exclude: selectedTypes } : {},
           first_phase: includeFirstPhase,
         },
       );
+      if (binaryResponse.status === 204) {
+        showNotification(NO_RECORDS_MESSAGE, { type: "warning" });
+        return;
+      }
       const url = window.URL.createObjectURL(
-        new Blob([(binaryReponse as any).data]),
+        new Blob([(binaryResponse as any).data]),
       );
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute(
-        "download",
-        `${FILENAME_PREFIX}-${dateUtils.formatDate(
-          reportDate ? reportDate : new Date().toISOString(),
-        )}.pdf`,
-      );
+      // The name the API gives the file
+      link.download = `Anticipated EA Referral Schedule_${(
+        reportDate ?? ""
+      ).replace(/-/g, "_")}.pdf`;
       document.body.appendChild(link);
       link.click();
-    } catch (error) {
-      setResultStatus(RESULT_STATUS.ERROR);
+      link.remove();
+      setTimeout(() => window.URL.revokeObjectURL(url));
+    } catch {
+      showNotification(COMMON_ERROR_MESSAGE, { type: "error" });
     }
-  }, [fetchReportData, includeFirstPhase, reportDate, selectedTypes]);
+  }, [includeFirstPhase, reportDate, selectedTypes]);
 
   const handleTabChange = (event: React.SyntheticEvent, newValue: number) => {
     setSelectedTab(newValue);
@@ -181,6 +183,7 @@ export default function AnticipatedEAOSchedule() {
           fetchReportData={fetchReportData}
           downloadPDFReport={downloadPDFReport}
           showReportDateBanner={showReportDateBanner}
+          loading={resultStatus === RESULT_STATUS.LOADING}
         />
       </Grid>
       {reports && reports.length > 0 && (
