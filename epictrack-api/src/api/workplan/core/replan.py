@@ -15,12 +15,13 @@
 
 v1 planned every END the Day Zero way and let phases drift apart, so a Day One END planned on its Day Zero deadline
 moves a day earlier, each planned START follows the previous END, and planned milestones come inside their phase.
-No actual date moves, and completed phases aren't touched.
+No actual date moves, completed phases aren't touched, and a gap is left if closing it would move planned dates
+into the past.
 """
 import copy
 from dataclasses import dataclass, field
-from datetime import date
-from typing import Dict, List, Optional
+from datetime import date, timedelta
+from typing import Dict, List, Optional, Set
 
 from . import template as tpl
 from .change import ChangeRequest, Changeset, _Planner
@@ -60,6 +61,7 @@ class _Replanner(_Planner):
         super().__init__(plan, ChangeRequest(milestone_id=None, anticipated=today, actual=None, number_of_days=0,
                                              push=False), today)
         self.reasons: Dict[Key, List[str]] = {}
+        self.gaps_left: Set[Key] = set()
 
     def run(self):
         """Sequence and re-plan the open phases in order, then bring their planned milestones inside them."""
@@ -91,11 +93,16 @@ class _Replanner(_Planner):
         shift = (previous_end.date - start.date).days + 1
         if not shift:
             return
+        moving = [milestone for milestone in (self.plan.milestones[i] for i in phase.milestone_ids)
+                  if milestone.anchor_id is None and milestone.in_cascade and milestone.actual is None]
+        if any(m.anticipated >= self.today > m.anticipated + timedelta(days=shift) for m in moving):
+            # Only closing a gap moves dates earlier. Usually the work paused, and the Lead knows when it resumes.
+            self.gaps_left.add(phase.id)
+            return
         self.reshaped.add(phase.id)
-        for milestone in (self.plan.milestones[i] for i in phase.milestone_ids):
-            if milestone.anchor_id is None and milestone.in_cascade and milestone.actual is None:
-                self._move(milestone, shift)
-                self._because(milestone.id, FOLLOWS_PREVIOUS_PHASE)
+        for milestone in moving:
+            self._move(milestone, shift)
+            self._because(milestone.id, FOLLOWS_PREVIOUS_PHASE)
 
     def _day_one_end(self, phase: PlanPhase):
         """A Day One END that v1 planned on the Day Zero deadline moves to the Day One one."""
@@ -130,7 +137,10 @@ class _Replanner(_Planner):
         for previous, phase in zip(self.plan.phases, self.plan.phases[1:]):
             end, start = self.plan.boundary(previous, tpl.END), self.plan.boundary(phase, tpl.START)
             if end and start and (start.date - end.date).days != 1:
-                notes.append(f"'{start.name}' ({start.date}) isn't the day after '{end.name}' ({end.date}).")
+                note = f"'{start.name}' ({start.date}) isn't the day after '{end.name}' ({end.date})."
+                if phase.id in self.gaps_left:
+                    note += " Closing the gap would move planned dates into the past."
+                notes.append(note)
         for phase in self.plan.phases:
             start, end = self._bounds(phase)
             end_milestone = self.plan.boundary(phase, tpl.END)
