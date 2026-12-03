@@ -461,8 +461,9 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
                                                    entry.offset_days)
 
     @staticmethod
-    def _anchored(anchor: PlanMilestone, anchor_point: str, offset_days: int) -> date:
-        return anchor.date + _days((anchor.number_of_days if anchor_point == tpl.END else 0) + offset_days)
+    def _anchored(anchor: PlanMilestone, anchor_point: str, offset_days: int, on: Optional[date] = None) -> date:
+        """The date offset_days from the anchor's start or end, with the anchor on its own date or on `on`."""
+        return (on or anchor.date) + _days((anchor.number_of_days if anchor_point == tpl.END else 0) + offset_days)
 
     def _settle(self):
         """Phases take their dates from their START and END, and every moved date has to fit the rules."""
