@@ -141,6 +141,8 @@ export interface MilestoneEventDateCheck {
   days_pushed: number;
   /** Extension days a legislated END needs before it can be saved. */
   extension_days_required: number;
+  /** Whether the phase needs an Overage Responsibility before the END can be saved. */
+  overage_responsibility_required?: boolean;
 }
 
 export enum EventPosition {

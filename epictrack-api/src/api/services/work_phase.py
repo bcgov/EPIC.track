@@ -175,6 +175,8 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
             # For the current phase, as if it ended today.
             result_item["extension_days_needed"] = days.extension_days_needed if work_phase.legislated else 0
             result_item["pending_extension_days"] = days.pending_extension_days
+            result_item["days_over_limit"] = days.days_over_limit
+            result_item["overage_responsibility_needed"] = cls.lacks_overage_responsibility(work_phase, days)
             result_item["is_last_phase"] = index == len(work_phases)
             result_item["overage_responsibility"] = PhaseOverageResponsibilityService.find_by_work_phase_id(int(work_phase.id), is_deleted=False)
             result.append(result_item)
@@ -323,6 +325,12 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
             ],
         )
         return phase_days(facts, datetime.now(timezone.utc).date())
+
+    @staticmethod
+    def lacks_overage_responsibility(work_phase: WorkPhase, days: PhaseDays) -> bool:
+        """Over its original time limit, extended or not, a phase that needs a responsibility has none yet."""
+        return (days.days_over_limit > 0 and work_phase.requires_overage_responsibility
+                and not PhaseOverageResponsibilityService.find_by_work_phase_id(work_phase.id, is_deleted=False))
 
     @classmethod
     def find_all_work_phases_with_additional_info(cls, staff_id: int = None, view_underage: bool = False) -> List[WorkPhase]:

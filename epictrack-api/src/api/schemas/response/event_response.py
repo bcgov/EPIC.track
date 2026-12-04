@@ -56,3 +56,7 @@ class EventDateChangePosibilityCheckResponseSchema(Schema):
     extension_days_required = fields.Int(
         metadata={"description": "Days of Time Limit Extension a legislated phase needs before this END date can be saved"}
     )
+
+    overage_responsibility_required = fields.Boolean(
+        metadata={"description": "Whether the phase needs an Overage Responsibility before this END date can be saved"}
+    )

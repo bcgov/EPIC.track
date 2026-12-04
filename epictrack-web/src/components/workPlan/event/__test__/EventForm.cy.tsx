@@ -106,8 +106,34 @@ const suspensionConfiguration = {
   role: "TIME_LIMIT_SUSPENSION",
 };
 
-/** Mounts the form for a suspension, in a phase suspended since `suspendedDate` unless it's null. */
-const mountSuspension = (
+/** The phase's Overage Responsibilities, as the API lists them. */
+const phaseHas = (responsibilities: string[]) =>
+  (workPhasesApi.listOverageResponsibilities as any).resolves(
+    responsibilities.map((responsibility, i) => ({
+      id: i + 1,
+      responsibility,
+      is_active: true,
+      work_phase_id: 55,
+    })),
+  );
+
+/** Picks a party in the responsibility select inside `dataCy`. */
+const pickResponsibility = (dataCy: string, party = "Proponent") => {
+  cy.get(`[data-cy="${dataCy}"] input`).click({ force: true });
+  cy.contains('[role="option"]', party).click();
+};
+
+const enterActualDate = () => {
+  cy.get("#actual_date")
+    .parents(".MuiFormControl-root")
+    .first()
+    .find("button")
+    .click();
+  cy.contains('[role="gridcell"]', /^22$/).click();
+};
+
+/** Mounts the form in phase 55, suspended since `suspendedDate` unless it's null. */
+const mountInPhase = (
   event: any,
   isFormFieldsLocked: boolean,
   suspendedDate: string | null,
@@ -148,6 +174,10 @@ describe("EventForm", () => {
     cy.stub(eventsApi, "listInterruptionKinds").resolves(INTERRUPTION_KINDS);
 
     cy.stub(workPhasesApi, "getInfo").resolves(undefined);
+    cy.stub(workPhasesApi, "listOverageResponsibilities").resolves([]);
+    cy.stub(workPhasesApi, "setOverageResponsibilities")
+      .as("setResponsibilities")
+      .resolves();
   });
 
   it("submits updated milestone details", () => {
@@ -301,7 +331,7 @@ describe("EventForm", () => {
       event_configuration: suspensionConfiguration,
     } as any;
 
-    mountSuspension(suspensionEvent, false, null);
+    mountInPhase(suspensionEvent, false, null);
 
     cy.contains("Cause").should("exist");
     cy.contains("Estimated Days Suspended").should("exist");
@@ -324,7 +354,7 @@ describe("EventForm", () => {
       number_of_days: 20,
     } as any;
 
-    mountSuspension(plannedSuspension, false, null);
+    mountInPhase(plannedSuspension, false, null);
     cy.get("#actual_date")
       .parents(".MuiFormControl-root")
       .first()
@@ -345,12 +375,98 @@ describe("EventForm", () => {
       number_of_days: 20,
     } as any;
 
-    mountSuspension(datedSuspension, true, "2026-04-02T07:00:00.000Z");
+    mountInPhase(datedSuspension, true, "2026-04-02T07:00:00.000Z");
     cy.get('[data-cy="suspension-estimate"] input').should("be.enabled");
     cy.get('input[placeholder="Title"]').should("be.disabled");
 
-    mountSuspension(datedSuspension, true, null);
+    mountInPhase(datedSuspension, true, null);
     cy.get('[data-cy="suspension-estimate"] input').should("be.disabled");
+  });
+
+  describe("a Time Limit Extension's cause", () => {
+    const plannedExtension = {
+      ...baseEvent,
+      event_configuration_id: 7,
+      event_configuration: {
+        ...baseEvent.event_configuration,
+        id: 7,
+        name: "s.38 Extension of Time Limit",
+        event_category_id: EventCategory.EXTENSION,
+        role: "TIME_LIMIT_EXTENSION",
+      },
+      act_section_id: 1,
+      number_of_days: 5,
+    } as any;
+
+    beforeEach(() => {
+      cy.stub(eventsApi, "checkDatePush").resolves({
+        phase_end_push_required: false,
+        subsequent_event_push_required: false,
+        days_pushed: 0,
+        extension_days_required: 0,
+      });
+      cy.stub(eventsApi, "update")
+        .as("update")
+        .resolves({ ...plannedExtension });
+    });
+
+    it("is the phase's Overage Responsibility, filled in, with no Cause", () => {
+      phaseHas(["Proponent"]);
+      mountInPhase(plannedExtension, false, null);
+
+      cy.get('[data-cy="extension-overage-responsibility"]').should(
+        "contain.text",
+        "Proponent",
+      );
+      cy.get('[data-cy="interruption-kind"]').should("not.exist");
+      cy.contains("Cause").should("not.exist");
+    });
+
+    it("is saved to the phase before the extension is dated", () => {
+      phaseHas(["Proponent"]);
+      mountInPhase(plannedExtension, false, null);
+      cy.get('[data-cy="extension-overage-responsibility"]').should(
+        "contain.text",
+        "Proponent",
+      );
+      pickResponsibility("extension-overage-responsibility", "Nation");
+      enterActualDate();
+      cy.get("#event-form").submit();
+      cy.contains('[role="dialog"] button', "Yes").click();
+
+      cy.get("@update").should("have.been.calledOnce");
+      cy.get("@setResponsibilities").then((set: any) => {
+        cy.get("@update").then((update: any) => {
+          expect(set).to.have.been.calledOnceWith(55, 101, [
+            "Proponent",
+            "Nation",
+          ]);
+          expect(set).to.have.been.calledBefore(update);
+        });
+      });
+    });
+
+    it("is needed before the extension can be dated", () => {
+      mountInPhase(plannedExtension, false, null);
+      enterActualDate();
+      cy.get("#event-form").submit();
+
+      cy.contains("Please select the overage responsibility").should("exist");
+      cy.get("@setResponsibilities").should("not.have.been.called");
+      cy.get("@update").should("not.have.been.called");
+    });
+
+    it("isn't touched by a save made before it has loaded", () => {
+      (workPhasesApi.listOverageResponsibilities as any).returns(
+        new Promise(() => undefined),
+      );
+      mountInPhase(plannedExtension, false, null);
+      cy.get('[data-cy="extension-overage-responsibility"]').should("exist");
+      cy.get("#event-form").submit();
+
+      cy.get("@update").should("have.been.calledOnce");
+      cy.get("@setResponsibilities").should("not.have.been.called");
+    });
   });
 
   it("disables key controls when form fields are locked", () => {
@@ -681,13 +797,16 @@ describe("EventForm", () => {
       event_position: EventPosition.INTERMEDIATE,
     };
 
-    const mountEnd = () => {
-      cy.stub(eventsApi, "checkDatePush").as("check").resolves({
-        phase_end_push_required: false,
-        subsequent_event_push_required: false,
-        days_pushed: 0,
-        extension_days_required: 5,
-      });
+    const mountEnd = (check: object = {}) => {
+      cy.stub(eventsApi, "checkDatePush")
+        .as("check")
+        .resolves({
+          phase_end_push_required: false,
+          subsequent_event_push_required: false,
+          days_pushed: 0,
+          extension_days_required: 5,
+          ...check,
+        });
       cy.mount(
         <WorkplanContext.Provider
           value={{
@@ -712,20 +831,12 @@ describe("EventForm", () => {
           </EventProvider>
         </WorkplanContext.Provider>,
       );
-      cy.get("#actual_date")
-        .parents(".MuiFormControl-root")
-        .first()
-        .find("button")
-        .click();
-      cy.contains('[role="gridcell"]', /^22$/).click();
+      enterActualDate();
       cy.get("@check").should("have.been.called");
       cy.get("#event-form").submit();
     };
-    const pickCause = () =>
-      cy
-        .get('[data-cy="overage-interruption-kind"] input')
-        .click({ force: true })
-        .type("Proponent extension{enter}", { force: true });
+    const pickDialogResponsibility = () =>
+      pickResponsibility("overage-responsibility");
 
     it("adds the extension first, then saves the END with the date it pushed", () => {
       cy.stub(eventsApi, "listConfigurations").resolves([
@@ -763,7 +874,7 @@ describe("EventForm", () => {
       cy.contains('[role="dialog"] button', "Add extension and lock").should(
         "be.disabled",
       );
-      pickCause();
+      pickDialogResponsibility();
       cy.get('[data-cy="overage-reason"] textarea')
         .first()
         .type("Signed with the decision");
@@ -785,17 +896,23 @@ describe("EventForm", () => {
             number_of_days: 5,
             act_section_id: 1,
             reason: "Signed with the decision",
-            interruption_kind_id: 2,
           });
+          expect(extension).not.to.have.property("interruption_kind_id");
           expect(eventId).to.equal(77);
           expect(extension.actual_date).to.equal(String(end.actual_date));
           expect(extension.anticipated_date).to.equal(String(end.actual_date));
           expect(end.anticipated_date).to.equal("2026-03-27T00:00:00.000Z");
         });
       });
+      cy.get("@setResponsibilities").then((set: any) => {
+        cy.get("@create").then((create: any) => {
+          expect(set).to.have.been.calledOnceWith(55, 101, ["Proponent"]);
+          expect(set).to.have.been.calledBefore(create);
+        });
+      });
     });
 
-    it("adds an extension awaiting approval undated, without asking for its cause", () => {
+    it("adds an extension awaiting approval undated, still asking for the responsibility", () => {
       cy.stub(eventsApi, "listConfigurations").resolves([
         timeLimitExtension,
       ] as any);
@@ -818,9 +935,19 @@ describe("EventForm", () => {
       cy.get('[data-cy="overage-act-section"] input')
         .click({ force: true })
         .type("Section 1{enter}", { force: true });
+      cy.contains('[role="dialog"] button', "Add extension and lock").should(
+        "be.disabled",
+      );
+      pickDialogResponsibility();
       cy.contains('[role="dialog"] button', "Add extension and lock").click();
 
       cy.get("@update").should("have.been.calledOnce");
+      cy.get("@setResponsibilities").should(
+        "have.been.calledOnceWith",
+        55,
+        101,
+        ["Proponent"],
+      );
       cy.get("@create").then((create: any) => {
         cy.get("@update").then((update: any) => {
           expect(create).to.have.been.calledBefore(update);
@@ -830,7 +957,6 @@ describe("EventForm", () => {
             number_of_days: 5,
             act_section_id: 1,
             actual_date: undefined,
-            interruption_kind_id: undefined,
           });
           // The END is entered after its planned date, so the extension is planned on that.
           expect(extension.anticipated_date).to.equal(
@@ -866,7 +992,7 @@ describe("EventForm", () => {
       update.onSecondCall().resolves({ ...endEvent } as any);
 
       mountEnd();
-      pickCause();
+      pickDialogResponsibility();
       cy.get('[data-cy="overage-act-section"] input')
         .click({ force: true })
         .type("Section 1{enter}", { force: true });
@@ -898,7 +1024,7 @@ describe("EventForm", () => {
       cy.stub(eventsApi, "update").as("update");
 
       mountEnd();
-      pickCause();
+      pickDialogResponsibility();
       cy.get('[data-cy="overage-act-section"] input')
         .click({ force: true })
         .type("Section 1{enter}", { force: true });
@@ -910,6 +1036,68 @@ describe("EventForm", () => {
       ).should("exist");
       cy.get("@create").should("not.have.been.called");
       cy.get("@update").should("not.have.been.called");
+    });
+
+    it("fills in the responsibility the phase already has", () => {
+      phaseHas(["EAO"]);
+      cy.stub(eventsApi, "listConfigurations").resolves([
+        timeLimitExtension,
+      ] as any);
+      cy.stub(eventsApi, "create")
+        .as("create")
+        .resolves({ id: 900 } as any);
+      cy.stub(eventsApi, "get").resolves({ ...endEvent });
+      cy.stub(eventsApi, "update")
+        .as("update")
+        .resolves({ ...endEvent } as any);
+
+      mountEnd();
+      cy.get('[data-cy="overage-responsibility"]').should(
+        "contain.text",
+        "EAO",
+      );
+      cy.get('[data-cy="overage-act-section"] input')
+        .click({ force: true })
+        .type("Section 1{enter}", { force: true });
+      cy.contains('[role="dialog"] button', "Add extension and lock").click();
+
+      cy.get("@update").should("have.been.calledOnce");
+      cy.get("@setResponsibilities").should(
+        "have.been.calledOnceWith",
+        55,
+        101,
+        ["EAO"],
+      );
+    });
+
+    it("asks for the responsibility alone when the END needs only that", () => {
+      cy.stub(eventsApi, "listConfigurations").resolves([
+        timeLimitExtension,
+      ] as any);
+      cy.stub(eventsApi, "create").as("create");
+      cy.stub(eventsApi, "update")
+        .as("update")
+        .resolves({ ...endEvent } as any);
+
+      mountEnd({
+        extension_days_required: 0,
+        overage_responsibility_required: true,
+      });
+
+      cy.contains('[role="dialog"]', "Lock this Milestone?").should("exist");
+      cy.get('[data-cy="overage-act-section"]').should("not.exist");
+      cy.contains('[role="dialog"] button', "Yes").should("be.disabled");
+      pickResponsibility("overage-responsibility-for-end");
+      cy.contains('[role="dialog"] button', "Yes").click();
+
+      cy.get("@update").should("have.been.calledOnce");
+      cy.get("@create").should("not.have.been.called");
+      cy.get("@setResponsibilities").then((set: any) => {
+        cy.get("@update").then((update: any) => {
+          expect(set).to.have.been.calledOnceWith(55, 101, ["Proponent"]);
+          expect(set).to.have.been.calledBefore(update);
+        });
+      });
     });
   });
 
@@ -983,6 +1171,7 @@ describe("correcting a dated milestone", () => {
   beforeEach(() => {
     cy.stub(eventsApi, "listActSections").resolves([]);
     cy.stub(workPhasesApi, "getInfo").resolves(undefined);
+    cy.stub(workPhasesApi, "listOverageResponsibilities").resolves([]);
   });
   afterEach(() => {
     store.dispatch(userDetails(original));

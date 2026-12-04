@@ -8,9 +8,8 @@ import {
   ETFormLabel,
   ETFormLabelWithCharacterLimit,
 } from "components/shared";
-import { OptionType } from "components/shared/filterSelect/type";
 import ControlledTextField from "components/shared/controlledInputComponents/ControlledTextField";
-import TrackSelect from "components/shared/TrackSelect";
+import OverageResponsibilitySelect from "./OverageResponsibilitySelect";
 import { WorkplanContext } from "components/workPlan/WorkPlanContext";
 import {
   PhaseOverageResponsibility,
@@ -51,10 +50,6 @@ const OverageResponsibilityForm = ({
   isRequired,
 }: OverageResponsibilityFormProps) => {
   const { selectedWorkPhase } = useContext(WorkplanContext);
-
-  const responsibilityOptions = Object.values(OverageResponsibilityEnum).map(
-    (val) => ({ value: val, label: val }),
-  );
 
   const methods = useForm({
     resolver: yupResolver(schema),
@@ -122,19 +117,9 @@ const OverageResponsibilityForm = ({
               control={control}
               render={({ field, fieldState }) => (
                 <>
-                  <TrackSelect
-                    isMulti
-                    options={responsibilityOptions}
-                    value={responsibilityOptions.filter((option) =>
-                      field.value?.includes(option.value),
-                    )}
-                    onChange={(selectedOptions) => {
-                      const values = (selectedOptions as OptionType[]).map(
-                        (opt) => opt.value,
-                      );
-                      field.onChange(values);
-                    }}
-                    isSearchable={false}
+                  <OverageResponsibilitySelect
+                    value={(field.value ?? []) as OverageResponsibilityEnum[]}
+                    onChange={field.onChange}
                   />
                   {fieldState.error && (
                     <ETCaption1 sx={{ color: "error.main" }}>

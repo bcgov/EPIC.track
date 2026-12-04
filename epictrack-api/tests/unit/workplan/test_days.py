@@ -51,7 +51,8 @@ def test_an_extension_counts_once_it_has_an_actual_date():
         _extension(10), _extension(30, actual_date=None), Milestone(None, _day(3), 99)])
 
     assert phase_days(facts, TODAY) == PhaseDays(
-        time_allowed=20, extension_days=10, suspended_days=0, days_taken=25, days_left=20, pending_extension_days=30)
+        time_allowed=20, extension_days=10, suspended_days=0, days_taken=25, days_left=20, pending_extension_days=30,
+        days_over_limit=15)
 
 
 @pytest.mark.parametrize("pending, needed", [(0, 5), (3, 2), (5, 0), (9, 0)])
@@ -70,6 +71,17 @@ def test_a_phase_within_its_time_needs_no_extension():
     days = phase_days(PhaseFacts(start=START, end=_day(5), time_limit=10), TODAY)
 
     assert (days.days_over, days.extension_days_needed) == (-5, 0)
+
+
+@pytest.mark.parametrize("facts, over", [
+    (PhaseFacts(start=START, end=_day(25), time_limit=10, milestones=[_extension(10), _extension(5, actual_date=None)]),
+     15),
+    (PhaseFacts(start=START, end=_day(30), time_limit=0, planned_days=25, milestones=[_extension(10)]), 5),
+    (PhaseFacts(start=START, end=_day(8), time_limit=10), -2),
+], ids=["time limit", "planned length", "within"])
+def test_days_over_the_original_limit_leave_extensions_out(facts, over):
+    """Over its time limit, or its planned length without one, whatever its extensions allow."""
+    assert phase_days(facts, TODAY).days_over_limit == over
 
 
 def test_a_completed_suspension_pauses_the_clock():

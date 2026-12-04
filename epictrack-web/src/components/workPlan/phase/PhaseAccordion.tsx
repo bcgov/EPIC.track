@@ -124,16 +124,15 @@ const PhaseAccordion = ({
     ? `${isLegislated ? "Legislated " : ""}Phase Completed`
     : `Upcoming ${isLegislated ? "Legislated " : ""}Phase`;
   const daysAhead = phase.total_number_of_days - phase.days_taken;
-  const hasOverage = daysAhead < 0;
-  // By law a legislated phase can't close over its time limit, so it needs an extension instead.
+  // By law a legislated phase can't close over its time limit without an extension.
   const extensionDaysNeeded = phase.extension_days_needed ?? 0;
   const needsExtensionToComplete = isLegislated && extensionDaysNeeded > 0;
   const pendingExtensionDays = phase.pending_extension_days ?? 0;
-  const needsResponsibilityToComplete =
-    hasOverage &&
-    !isLegislated &&
-    isOverageResponsibilityRequired &&
-    overageResponsibilities?.length <= 0;
+  // Over its original time limit the phase needs a responsibility, even with an extension covering it.
+  const isOverLimit = (phase.days_over_limit ?? 0) > 0;
+  const needsResponsibilityToComplete = Boolean(
+    phase.overage_responsibility_needed,
+  );
   const isNextEventEndEvent =
     phase.next_milestone === phase.end_milestone?.name;
 
@@ -200,31 +199,15 @@ const PhaseAccordion = ({
   ) => {
     try {
       if (!selectedWorkPhase) return;
-      // 1. Patch notes on the phase
       await workPhasesApi.saveOverageNotes(
         selectedWorkPhase.work_phase.id,
         data.notes,
       );
-      const existingRes: PhaseOverageResponsibility[] =
-        overageResponsibilities || [];
-      const next: OverageResponsibilityEnum[] = data.responsibility || [];
-      const existingValues = existingRes.map((er) => er.responsibility);
-      const toAdd = next.filter((r) => !existingValues.includes(r));
-      const toRemove = existingRes.filter(
-        (er) => !next.includes(er.responsibility),
+      await workPhasesApi.setOverageResponsibilities(
+        selectedWorkPhase.work_phase.id,
+        work?.id,
+        (data.responsibility || []) as OverageResponsibilityEnum[],
       );
-      // 2. Add new responsibilities
-      for (const r of toAdd) {
-        await workPhasesApi.addOverageResponsibility({
-          work_phase_id: selectedWorkPhase.work_phase.id,
-          responsibility: r,
-          work_id: work?.id,
-        });
-      }
-      // 3. Remove responsibilities
-      for (const er of toRemove) {
-        await workPhasesApi.removeOverageResponsibility(er.id, work?.id);
-      }
       onSuccess();
       getWorkPhases();
       getPhaseOverageResponsibilities();
@@ -357,7 +340,7 @@ const PhaseAccordion = ({
                 />
               </Grid>
 
-              {hasOverage && (
+              {isOverLimit && (
                 <Grid item xs={1.6}>
                   <Box
                     sx={{
@@ -375,7 +358,7 @@ const PhaseAccordion = ({
                       }}
                     >
                       Overage Responsibility
-                      {hasOverage && isOverageResponsibilityRequired && (
+                      {isOverageResponsibilityRequired && (
                         <span
                           style={{
                             color: Palette.error.main,
@@ -473,7 +456,7 @@ const PhaseAccordion = ({
                   </Box>
                 </Grid>
               )}
-              {!hasOverage && <Grid item xs={1.6}></Grid>}
+              {!isOverLimit && <Grid item xs={1.6}></Grid>}
               {!showActual && isCurrentPhase && <Grid item xs={0.7}></Grid>}
               {!showActual && !isCurrentPhase && <Grid item xs={1.3}></Grid>}
               {!showAnticipated && <Grid item xs={1.3}></Grid>}
@@ -536,19 +519,24 @@ const PhaseAccordion = ({
                   <WarningBox
                     title={`You've exceeded the ${isLegislated ? "legislated " : ""}timeline in ${phase.work_phase.name}.`}
                     subTitle={
-                      needsExtensionToComplete ? (
-                        <>
-                          You must add a <b>Time Limit Extension</b> of at least{" "}
-                          {extensionDaysNeeded} day
-                          {extensionDaysNeeded !== 1 ? "s" : ""}, dated or
-                          awaiting approval, before you can complete this phase.
-                        </>
-                      ) : (
-                        <>
-                          You must add an <b>Overage Responsibility</b> before
-                          you can complete this phase.
-                        </>
-                      )
+                      <>
+                        You must add{" "}
+                        {needsExtensionToComplete && (
+                          <>
+                            a <b>Time Limit Extension</b> of at least{" "}
+                            {extensionDaysNeeded} day
+                            {extensionDaysNeeded !== 1 ? "s" : ""}, dated or
+                            awaiting approval,{" "}
+                            {needsResponsibilityToComplete && "and "}
+                          </>
+                        )}
+                        {needsResponsibilityToComplete && (
+                          <>
+                            an <b>Overage Responsibility</b>{" "}
+                          </>
+                        )}
+                        before you can complete this phase.
+                      </>
                     }
                     isTitleBold={true}
                   />
@@ -584,7 +572,7 @@ const PhaseAccordion = ({
           overageResponsibilities={overageResponsibilities ?? []}
           daysAhead={daysAhead}
           isRequired={isOverageResponsibilityRequired}
-          hasOverage={hasOverage}
+          hasOverage={isOverLimit}
         />
       </TrackDialog>
     </>

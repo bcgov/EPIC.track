@@ -76,6 +76,8 @@ export interface TrackWorkPhaseInfoDto {
   days_taken: number;
   extension_days_needed: number;
   pending_extension_days: number;
+  days_over_limit: number;
+  overage_responsibility_needed: boolean;
   overage_responsibility?: TrackOverageResponsibilityDto[];
 }
 

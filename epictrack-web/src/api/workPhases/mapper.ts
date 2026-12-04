@@ -66,6 +66,8 @@ export const toWorkPhaseAdditionalInfo = (
   days_taken: dto.days_taken,
   extension_days_needed: dto.extension_days_needed,
   pending_extension_days: dto.pending_extension_days,
+  days_over_limit: dto.days_over_limit,
+  overage_responsibility_needed: dto.overage_responsibility_needed,
   overage_responsibility: dto.overage_responsibility?.map(
     toOverageResponsibility,
   ),

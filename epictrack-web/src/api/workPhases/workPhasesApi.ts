@@ -1,6 +1,7 @@
 import { trackClient } from "apiManager/clients";
 import { ListType } from "models/code";
 import {
+  OverageResponsibilityEnum,
   OverageResponsibilityInput,
   PhaseOverageResponsibility,
 } from "models/phaseOverageResponsibilities";
@@ -103,6 +104,31 @@ export const workPhasesApi = {
     await trackClient.delete(`overage-responsibilities/${id}`, {
       params: { work_id: workId },
     });
+  },
+
+  /** Makes the phase's responsibilities these, adding and removing only what differs. */
+  setOverageResponsibilities: async (
+    workPhaseId: number,
+    workId: number | undefined,
+    next: OverageResponsibilityEnum[],
+  ): Promise<void> => {
+    const existing =
+      await workPhasesApi.listOverageResponsibilities(workPhaseId);
+    const existingValues = existing.map((r) => r.responsibility);
+    for (const responsibility of next.filter(
+      (r) => !existingValues.includes(r),
+    )) {
+      await workPhasesApi.addOverageResponsibility({
+        work_phase_id: workPhaseId,
+        responsibility,
+        work_id: workId,
+      });
+    }
+    for (const removed of existing.filter(
+      (r) => !next.includes(r.responsibility),
+    )) {
+      await workPhasesApi.removeOverageResponsibility(removed.id, workId);
+    }
   },
 
   saveOverageNotes: async (workPhaseId: number, notes: string) => {

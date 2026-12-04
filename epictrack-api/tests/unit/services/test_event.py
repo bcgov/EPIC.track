@@ -459,7 +459,8 @@ class TestEventServiceUpdateEvent:
             (20, 0, 0, True, False, "at least 10 days"),
             (20, 0, 0, True, True, "at least 10 days"),
             (20, 9, 0, True, True, "at least 1 day first"),
-            (20, 10, 0, True, False, None),
+            (20, 10, 0, True, False, "without an Overage Responsibility"),
+            (20, 10, 0, True, True, None),
             (25, 0, 15, True, False, None),
             (27, 0, 15, True, False, "at least 2 days"),
             (25, 0, 15, False, False, "at least 15 days"),
@@ -470,7 +471,7 @@ class TestEventServiceUpdateEvent:
     ):  # pylint: disable=unused-argument,too-many-arguments,too-many-locals
         """A legislated phase over its 10 days, not counting resumed suspensions, needs extensions covering it.
 
-        A responsibility isn't enough.
+        A responsibility isn't enough, and over its original 10 days an extension isn't either.
         """
         with app.app_context():
             g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
@@ -497,7 +498,8 @@ class TestEventServiceUpdateEvent:
 
 def _legislated_phase(extension_days, suspended_days, resumed, extension_dated=True):
     """A 10-day legislated phase started on PHASE_START, with an extension, a suspension and an END."""
-    phase = MagicMock(id=1, work_id=1, legislated=True, number_of_days=10, is_completed=False, is_suspended=False)
+    phase = MagicMock(id=1, work_id=1, legislated=True, number_of_days=10, is_completed=False, is_suspended=False,
+                      requires_overage_responsibility=False)
     events = [
         _milestone(EventPositionEnum.START, actual_date=PHASE_START),
         _milestone(role="TIME_LIMIT_EXTENSION", number_of_days=extension_days,
@@ -531,9 +533,9 @@ class TestEventServiceExtensionDaysRequired:
         with app.app_context():
             phase, end_event, events = _legislated_phase(extension_days, suspended_days, resumed)
             with patch.object(EventService, 'find_events', return_value=events):
-                assert EventService._extension_days_required(  # pylint: disable=protected-access
+                assert EventService._closing_needs(  # pylint: disable=protected-access
                     end_event, {}, PHASE_START + timedelta(days=end_day), phase
-                ) == expected
+                )["extension_days_required"] == expected
 
     @pytest.mark.parametrize("pending_days, expected", [(10, 0), (7, 3)])
     def test_an_extension_awaiting_approval_counts_toward_the_end(self, app, pending_days, expected):
@@ -541,9 +543,9 @@ class TestEventServiceExtensionDaysRequired:
         with app.app_context():
             phase, end_event, events = _legislated_phase(pending_days, 0, True, extension_dated=False)
             with patch.object(EventService, 'find_events', return_value=events):
-                assert EventService._extension_days_required(  # pylint: disable=protected-access
+                assert EventService._closing_needs(  # pylint: disable=protected-access
                     end_event, {}, PHASE_START + timedelta(days=20), phase
-                ) == expected
+                )["extension_days_required"] == expected
 
     @pytest.mark.parametrize(
         "legislated, position, old_actual, new_actual",
@@ -564,9 +566,9 @@ class TestEventServiceExtensionDaysRequired:
             phase.legislated = legislated
             end_event.event_position = position.value
             with patch.object(EventService, 'find_events', return_value=events):
-                assert EventService._extension_days_required(  # pylint: disable=protected-access
+                assert EventService._closing_needs(  # pylint: disable=protected-access
                     end_event, {"actual_date": old_actual}, PHASE_START + timedelta(days=20) if new_actual else None, phase
-                ) == 0
+                )["extension_days_required"] == 0
 
 
 class TestEventServiceValidateNoExtensionRequiredToCompleteWork:

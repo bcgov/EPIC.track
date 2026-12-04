@@ -20,7 +20,11 @@ import {
   Tooltip,
 } from "@mui/material";
 import { Palette } from "../../../styles/theme";
-import { ETFormLabel, ETFormLabelWithCharacterLimit } from "../../shared";
+import {
+  ETFormLabel,
+  ETFormLabelWithCharacterLimit,
+  ETParagraph,
+} from "../../shared";
 import ControlledSelectV2 from "../../shared/controlledInputComponents/ControlledSelectV2";
 import ControlledSwitch from "../../shared/controlledInputComponents/ControlledSwitch";
 import ControlledDatePicker from "../../shared/controlledInputComponents/ControlledDatePicker";
@@ -60,11 +64,14 @@ import {
   isPushRequired,
   isStartEvent as isStartPositionEvent,
   isUnprocessableEventError,
+  overageResponsibilityRequired,
   requiresActSection,
   requiresDecisionInputs,
   requiresInterruptionKind,
   requiresNumberOfDays,
+  requiresOverageResponsibility,
   showsDatePushWarning,
+  takesOverageResponsibility,
 } from "api/events";
 import { workPhasesApi } from "api/workPhases";
 import staffService from "services/staffService/staffService";
@@ -79,6 +86,7 @@ import {
   MilestoneEventDateCheck,
 } from "models/event";
 import EventConfiguration from "models/eventConfiguration";
+import { OverageResponsibilityEnum } from "models/phaseOverageResponsibilities";
 import { WorkPhaseAdditionalInfo } from "../../../models/work";
 import MultiDaysInput from "./components/MultiDaysInput";
 import PCPInput from "./components/PCPInput";
@@ -88,7 +96,13 @@ import ExtensionInput from "./components/ExtensionInput";
 import ExtensionSuspensionInput from "./components/ExtensionSuspensionInput";
 import ExtensionForOverageInput from "./components/ExtensionForOverageInput";
 import EventDatePushConfirmForm from "./components/EventDatePushConfirmForm";
+import OverageResponsibilitySelect from "../phase/overageResponsibility/OverageResponsibilitySelect";
 import { Work, WorkPhase } from "models/work";
+
+/** An extension's cause is its phase's Overage Responsibility, edited with it but saved to the phase. */
+type EventFormValues = MilestoneEvent & {
+  overage_responsibilities?: OverageResponsibilityEnum[];
+};
 
 interface EventFormProps {
   onSave: (remainingPhasesToComplete?: boolean) => void;
@@ -125,8 +139,12 @@ const EventForm = ({
   const [correcting, setCorrecting] = useState(false);
   const { roles } = useAppSelector((state) => state.user.userDetail);
   const phaseEngine = usePhaseEngine();
-  const [overageInterruptionKindId, setOverageInterruptionKindId] =
-    useState<number>();
+  // Undefined until loaded, so a save never mistakes "not loaded" for "none".
+  const [phaseResponsibilities, setPhaseResponsibilities] =
+    useState<OverageResponsibilityEnum[]>();
+  const [overageResponsibilities, setOverageResponsibilities] = useState<
+    OverageResponsibilityEnum[]
+  >([]);
   const [overageReason, setOverageReason] = useState("");
   const [overageAwaitingApproval, setOverageAwaitingApproval] = useState(false);
   const [selectedConfiguration, setSelectedConfiguration] =
@@ -195,6 +213,21 @@ const EventForm = ({
           then: () => yup.string().required("Please select the cause"),
           otherwise: () => yup.string().nullable(),
         }),
+        overage_responsibilities: yup.array().when([], {
+          is: () =>
+            requiresOverageResponsibility(
+              selectedConfiguration,
+              actualAdded,
+              event,
+            ),
+          then: () =>
+            yup
+              .array()
+              .of(yup.string())
+              .min(1, "Please select the overage responsibility")
+              .required("Please select the overage responsibility"),
+          otherwise: () => yup.array().nullable(),
+        }),
       }),
     [selectedConfiguration, actualAdded, event],
   );
@@ -217,6 +250,18 @@ const EventForm = ({
     };
     fetchAdditionalInfo();
   }, [work?.id, selectedWorkPhase?.id]);
+
+  useEffect(() => {
+    if (!selectedWorkPhase?.id) return;
+    workPhasesApi
+      .listOverageResponsibilities(selectedWorkPhase.id)
+      .then((all) => {
+        const values = all.map((r) => r.responsibility);
+        setPhaseResponsibilities(values);
+        setOverageResponsibilities(values);
+      })
+      .catch(() => showNotification(COMMON_ERROR_MESSAGE, { type: "error" }));
+  }, [selectedWorkPhase?.id]);
 
   const disableAnticipatedDate = useMemo(
     () =>
@@ -243,6 +288,13 @@ const EventForm = ({
     () => extensionDaysRequired(dateCheckStatus),
     [dateCheckStatus],
   );
+
+  const responsibilityNeeded = useMemo(
+    () => overageResponsibilityRequired(dateCheckStatus),
+    [dateCheckStatus],
+  );
+  // The lock dialog asks for it with the extension an END needs, or alone.
+  const asksForResponsibility = extensionDays > 0 || responsibilityNeeded;
 
   const getDecisionMakers = useCallback(async () => {
     const result = await staffService.getActiveStaffByPosition(
@@ -344,8 +396,8 @@ const EventForm = ({
         : dayjs(selectedWorkPhase?.start_date),
     [selectedWorkPhase, isStartEvent, isStartPhase],
   );
-  const methods = useForm({
-    resolver: yupResolver(schema),
+  const methods = useForm<EventFormValues>({
+    resolver: yupResolver(schema) as any,
     defaultValues: event,
     mode: "onBlur",
   });
@@ -366,6 +418,15 @@ const EventForm = ({
       setValue("anticipated_date", dayjs(anticipatedDefaultValue).format());
     }
   }, [anticipatedDefaultValue, event, setValue]);
+
+  useEffect(() => {
+    if (
+      phaseResponsibilities &&
+      takesOverageResponsibility(selectedConfiguration)
+    ) {
+      setValue("overage_responsibilities", phaseResponsibilities);
+    }
+  }, [selectedConfiguration, phaseResponsibilities, setValue]);
 
   useEffect(() => {
     const labels = dateLabels(selectedConfiguration);
@@ -566,7 +627,6 @@ const EventForm = ({
         extensionDays,
         Number(overageActSectionId),
         overageReason,
-        overageInterruptionKindId,
         overageAwaitingApproval,
         String(end.anticipated_date),
       ),
@@ -583,8 +643,25 @@ const EventForm = ({
     return pushedEndDate;
   };
 
+  /** What the save makes the phase's Overage Responsibility, or undefined to leave it. */
+  const responsibilitiesToSave = (formData: EventFormValues) => {
+    if (asksForResponsibility) {
+      return overageResponsibilities.length > 0
+        ? overageResponsibilities
+        : undefined;
+    }
+    if (
+      takesOverageResponsibility(selectedConfiguration) &&
+      !isFormFieldsLocked &&
+      phaseResponsibilities
+    ) {
+      return formData.overage_responsibilities ?? [];
+    }
+    return undefined;
+  };
+
   const handleSaveEvent = async (
-    data?: MilestoneEvent,
+    data?: EventFormValues,
     pushEventConfirmed = false,
     confirmSaveInLocked = false,
   ) => {
@@ -599,6 +676,15 @@ const EventForm = ({
         setShowEventLockDialog(true);
         setLockDialogError(""); // Clear any previous errors
       } else {
+        // The phase gets its responsibility before the extension or END that needs it.
+        const responsibilities = responsibilitiesToSave(formData);
+        if (responsibilities) {
+          await workPhasesApi.setOverageResponsibilities(
+            Number(selectedWorkPhase?.id),
+            work?.id,
+            responsibilities,
+          );
+        }
         if (extensionDays > 0) {
           const pushedEndDate = await addExtensionForOverage(dataToBeSubmitted);
           if (!pushedEndDate) return;
@@ -887,7 +973,7 @@ const EventForm = ({
                   daysLocked={isFormFieldsLocked && !correcting}
                   onChangeDay={eventDateCheck}
                   configuration={selectedConfiguration}
-                  kindRequired={requiresInterruptionKind(
+                  responsibilityRequired={requiresOverageResponsibility(
                     selectedConfiguration,
                     actualAdded,
                     event,
@@ -959,9 +1045,8 @@ const EventForm = ({
           okButtonText={extensionDays > 0 ? "Add extension and lock" : "Yes"}
           saveButtonProps={{
             disabled:
-              extensionDays > 0 &&
-              (!overageActSectionId ||
-                (!overageAwaitingApproval && !overageInterruptionKindId)),
+              (extensionDays > 0 && !overageActSectionId) ||
+              (asksForResponsibility && overageResponsibilities.length === 0),
           }}
           cancelButtonText={lockDialogError ? "Go Back" : "No"}
           onOk={() => handleSaveEvent(undefined, pushEvents, true)}
@@ -976,16 +1061,34 @@ const EventForm = ({
               days={extensionDays}
               endDate={getValues("actual_date") ?? undefined}
               eaActId={work?.ea_act_id}
-              workTypeId={work?.work_type_id}
               actSectionId={overageActSectionId}
               onActSectionChange={setOverageActSectionId}
-              interruptionKindId={overageInterruptionKindId}
-              onInterruptionKindChange={setOverageInterruptionKindId}
+              responsibilities={overageResponsibilities}
+              onResponsibilitiesChange={setOverageResponsibilities}
               reason={overageReason}
               onReasonChange={setOverageReason}
               awaitingApproval={overageAwaitingApproval}
               onAwaitingApprovalChange={setOverageAwaitingApproval}
             />
+          )}
+          {extensionDays === 0 && responsibilityNeeded && (
+            <Grid
+              container
+              direction="column"
+              gap={1}
+              sx={{ mt: 2 }}
+              data-cy="overage-responsibility-for-end"
+            >
+              <ETParagraph>
+                This phase would end over its original time limit. Select who's
+                responsible for the overage.
+              </ETParagraph>
+              <ETFormLabel required>Overage Responsibility</ETFormLabel>
+              <OverageResponsibilitySelect
+                value={overageResponsibilities}
+                onChange={setOverageResponsibilities}
+              />
+            </Grid>
           )}
           {lockDialogError && (
             <Grid

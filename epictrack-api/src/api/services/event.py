@@ -58,6 +58,7 @@ from api.services.work_phase import WorkPhaseService
 from api.utils import demi_marks, util
 from api.utils.constants import CANADA_TIMEZONE
 from api.workplan.core.change import ChangeRefusedError, ChangeRequest, Changeset, plan_change
+from api.workplan.core.days import PhaseDays
 from api.workplan.core.effects import PlanEffect
 from api.workplan.rules import get_rule_set
 from api.workplan.core.work_plan import WorkPlan
@@ -91,8 +92,8 @@ def _day_basis(work_id: int):
 
 
 # The milestone roles that take an interruption kind, and what the user calls them.
-_INTERRUPTIONS = {"TIME_LIMIT_EXTENSION": "extension", "TIME_LIMIT_SUSPENSION": "suspension"}
 _EXTENSION = "TIME_LIMIT_EXTENSION"
+_SUSPENSION = "TIME_LIMIT_SUSPENSION"
 
 
 # pylint:disable=not-callable, too-many-lines
@@ -115,7 +116,7 @@ class EventService:
         )
         if runs_v2():
             return cls._create_event_from_plan(data, current_work_phase, push_events, commit)
-        cls._check_interruption_kind(EventConfiguration.find_by_id(data.get("event_configuration_id")), data)
+        cls._check_cause(EventConfiguration.find_by_id(data.get("event_configuration_id")), data)
 
         all_work_events = cls.find_events(
             current_work_phase.work_id, None, PRIMARY_CATEGORIES
@@ -215,7 +216,7 @@ class EventService:
         )
         if not event.is_active:
             raise UnprocessableEntityError("Event is inactive and cannot be updated")
-        cls._check_interruption_kind(event.event_configuration, data, event)
+        cls._check_cause(event.event_configuration, data, event)
         if runs_v2():
             return cls._update_event_from_plan(event, data, push_events, commit)
 
@@ -262,7 +263,7 @@ class EventService:
 
     @classmethod
     def _closing_refusal(cls, work_phase: WorkPhase, phase_events: List[Event], end_date: datetime) -> Optional[str]:
-        """Over its time, a legislated phase needs extensions covering it (the law); others may need a responsibility.
+        """Over its time, a legislated phase needs extensions covering it (the law); over its original limit, a responsibility.
 
         An undated extension is awaiting approval, and covers its days until it's dated.
         """
@@ -278,12 +279,11 @@ class EventService:
                     f"at least {needed} day{'s' if needed != 1 else ''} first, dated or awaiting approval. "
                     "It can have the same date as the end."
                 )
-        elif days.days_over > 0 and work_phase.requires_overage_responsibility:
-            if not PhaseOverageResponsibilityService.find_by_work_phase_id(work_phase.id, is_deleted=False):
-                return (
-                    "Cannot complete this phase over its time without an Overage Responsibility. "
-                    "Select a responsibility first."
-                )
+        if WorkPhaseService.lacks_overage_responsibility(work_phase, days):
+            return (
+                "Cannot complete this phase over its time without an Overage Responsibility. "
+                "Select a responsibility first."
+            )
         return None
 
     @classmethod
@@ -313,7 +313,7 @@ class EventService:
     def _create_event_from_plan(cls, data: dict, work_phase: WorkPhase, push_events: bool, commit: bool) -> Event:
         """Add a milestone through the v2 planner, with the children dated from it."""
         configuration = cls._addable_configuration(data.get("event_configuration_id"), work_phase)
-        cls._check_interruption_kind(configuration, data)
+        cls._check_cause(configuration, data)
         changes = None
         effects, rows = WorkPlanRepository.outcome_effects(
             configuration.id, data.get("outcome_id")) if data.get("actual_date") else ([], [])
@@ -349,23 +349,30 @@ class EventService:
         return configuration
 
     @staticmethod
-    def _check_interruption_kind(configuration: Optional[EventConfiguration], data: dict,
-                                 event: Optional[Event] = None) -> None:
-        """A kind given has to fit the milestone, and under v2 an extension or suspension being dated needs one."""
+    def _check_cause(configuration: Optional[EventConfiguration], data: dict, event: Optional[Event] = None) -> None:
+        """A kind given has to fit the milestone; under v2 a suspension or extension needs its cause.
+
+        A dated suspension's is its kind; an added or dated extension's is its phase's Overage Responsibility.
+        """
         if configuration is None:
             return
         if data.get("interruption_kind_id") is not None:
             InterruptionKindService.check_fits(data["interruption_kind_id"], configuration)
+        dating = data.get("actual_date") and not (event and event.actual_date)
+        if not runs_v2():
             return
-        if configuration.role not in _INTERRUPTIONS:
+        if configuration.role == _EXTENSION and (event is None or dating):
+            if not PhaseOverageResponsibilityService.find_by_work_phase_id(configuration.work_phase_id,
+                                                                           is_deleted=False):
+                raise UnprocessableEntityError(
+                    "Select the phase's Overage Responsibility before adding or dating a Time Limit Extension.")
+        if configuration.role != _SUSPENSION or data.get("interruption_kind_id") is not None:
             return
         # The kind the save leaves: a request can clear the stored one.
         if "interruption_kind_id" not in data and event and event.interruption_kind_id is not None:
             return
-        dating = data.get("actual_date") and not (event and event.actual_date)
-        if runs_v2() and dating:
-            raise UnprocessableEntityError(
-                f"Choose the kind of {_INTERRUPTIONS[configuration.role]} before entering its actual date.")
+        if dating:
+            raise UnprocessableEntityError("Choose the kind of suspension before entering its actual date.")
 
     @classmethod
     def _check_phases_can_close(cls, work_id: int, changes: Optional[Changeset]) -> None:
@@ -505,6 +512,7 @@ class EventService:
             "phase_end_push_required": False,
             "days_pushed": 0,
             "extension_days_required": 0,
+            "overage_responsibility_required": False,
         }
         if current_app.config["SKIP_EVENT_LOGIC"]:
             return result
@@ -541,9 +549,7 @@ class EventService:
             )
             result["subsequent_event_push_required"] = True
             result["days_pushed"] = number_of_days_to_be_pushed
-        result["extension_days_required"] = cls._extension_days_required(
-            event_to_check, event_old_data, data.get("actual_date"), current_work_phase
-        )
+        result.update(cls._closing_needs(event_to_check, event_old_data, data.get("actual_date"), current_work_phase))
         return result
 
     @classmethod
@@ -566,19 +572,29 @@ class EventService:
         }
 
     @classmethod
-    def _extension_days_required(cls, event: Event, event_old_data: dict, actual_date, current_work_phase: WorkPhase) -> int:
-        """Days of Time Limit Extension a legislated phase needs before its END can take this actual date."""
-        if (not current_work_phase.legislated
-                or event.event_position != EventPositionEnum.END.value
+    def _closing_needs(cls, event: Event, event_old_data: dict, actual_date, current_work_phase: WorkPhase) -> dict:
+        """The extension days and responsibility the phase needs before its END can take this actual date."""
+        days = cls._days_if_closing(event, event_old_data, actual_date, current_work_phase)
+        if days is None:
+            return {"extension_days_required": 0, "overage_responsibility_required": False}
+        return {
+            "extension_days_required": days.extension_days_needed if current_work_phase.legislated else 0,
+            "overage_responsibility_required": WorkPhaseService.lacks_overage_responsibility(current_work_phase, days),
+        }
+
+    @classmethod
+    def _days_if_closing(cls, event: Event, event_old_data: dict, actual_date,
+                         current_work_phase: WorkPhase) -> Optional[PhaseDays]:
+        """The phase's days if this change gives its END its first actual date, else None."""
+        if (event.event_position != EventPositionEnum.END.value
                 or (event_old_data or {}).get("actual_date")
                 or not actual_date):
-            return 0
+            return None
         current_phase_events = [
             e for e in cls.find_events(current_work_phase.work_id, None, PRIMARY_CATEGORIES)
             if e.event_configuration.work_phase_id == current_work_phase.id
         ]
-        days = WorkPhaseService.phase_days(current_work_phase, current_phase_events, actual_date)
-        return days.extension_days_needed if days else 0
+        return WorkPhaseService.phase_days(current_work_phase, current_phase_events, actual_date)
 
     @staticmethod
     def _overage_days_if_ended(current_work_phase: WorkPhase, current_phase_events: List[Event], end_date):

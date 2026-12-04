@@ -14,8 +14,9 @@ import {
 } from "../../../shared";
 import TrackSelect from "../../../shared/TrackSelect";
 import { ListType } from "../../../../models/code";
-import { InterruptionKind } from "../../../../models/event";
-import { eventsApi, extensionKinds } from "api/events";
+import { OverageResponsibilityEnum } from "../../../../models/phaseOverageResponsibilities";
+import { eventsApi } from "api/events";
+import OverageResponsibilitySelect from "../../phase/overageResponsibility/OverageResponsibilitySelect";
 import { showNotification } from "../../../shared/notificationProvider";
 import {
   COMMON_ERROR_MESSAGE,
@@ -28,11 +29,13 @@ interface ExtensionForOverageInputProps {
   days: number;
   endDate?: string;
   eaActId?: number;
-  workTypeId?: number;
   actSectionId?: number;
   onActSectionChange: (actSectionId?: number) => void;
-  interruptionKindId?: number;
-  onInterruptionKindChange: (interruptionKindId?: number) => void;
+  /** The phase's Overage Responsibility, which is the extension's cause. */
+  responsibilities: OverageResponsibilityEnum[];
+  onResponsibilitiesChange: (
+    responsibilities: OverageResponsibilityEnum[],
+  ) => void;
   reason: string;
   onReasonChange: (reason: string) => void;
   awaitingApproval: boolean;
@@ -44,18 +47,16 @@ const ExtensionForOverageInput = ({
   days,
   endDate,
   eaActId,
-  workTypeId,
   actSectionId,
   onActSectionChange,
-  interruptionKindId,
-  onInterruptionKindChange,
+  responsibilities,
+  onResponsibilitiesChange,
   reason,
   onReasonChange,
   awaitingApproval,
   onAwaitingApprovalChange,
 }: ExtensionForOverageInputProps) => {
   const [actSections, setActSections] = useState<ListType[]>([]);
-  const [kinds, setKinds] = useState<InterruptionKind[]>([]);
 
   useEffect(() => {
     if (!eaActId) return;
@@ -64,14 +65,6 @@ const ExtensionForOverageInput = ({
       .then(setActSections)
       .catch(() => showNotification(COMMON_ERROR_MESSAGE, { type: "error" }));
   }, [eaActId]);
-
-  useEffect(() => {
-    if (!workTypeId) return;
-    eventsApi
-      .listInterruptionKinds(workTypeId)
-      .then((all) => setKinds(extensionKinds(all)))
-      .catch(() => showNotification(COMMON_ERROR_MESSAGE, { type: "error" }));
-  }, [workTypeId]);
 
   const dayCount = `${days} day${days === 1 ? "" : "s"}`;
   const endDay = Moment(endDate).format(MONTH_DAY_YEAR);
@@ -102,15 +95,11 @@ const ExtensionForOverageInput = ({
           label="Awaiting approval: add it without a date"
         />
       </RadioGroup>
-      <ETFormLabel required={!awaitingApproval}>Cause</ETFormLabel>
-      <div data-cy="overage-interruption-kind">
-        <TrackSelect
-          options={kinds}
-          value={kinds.find((kind) => kind.id === interruptionKindId)}
-          getOptionValue={(o: any) => String(o.id)}
-          getOptionLabel={(o: any) => o.name}
-          onChange={(o: any) => onInterruptionKindChange(o?.id)}
-          fullWidth
+      <ETFormLabel required>Overage Responsibility</ETFormLabel>
+      <div data-cy="overage-responsibility">
+        <OverageResponsibilitySelect
+          value={responsibilities}
+          onChange={onResponsibilitiesChange}
         />
       </div>
       <ETFormLabel required>Act Section</ETFormLabel>
