@@ -203,6 +203,29 @@ def test_the_last_phase_closes_the_work_with_an_extension_awaiting_approval(
     assert session.get(WorkPhase, phase_id).is_completed
 
 
+@pytest.mark.parametrize("decision", ["refused", "fewer days"])
+def test_the_minister_s_decision_can_be_recorded_after_the_phase_closed(
+        client, auth_header, session, phase_engine, decision):
+    """Deleting the extension or lowering its days saves; the completed phase then shows its days over."""
+    phase_id, extension = _under_way(client, auth_header, session)
+    _, _, pending_id, _, recorded = _close_late(client, auth_header, session, phase_id, extension)
+    assert recorded.status_code == HTTPStatus.OK, recorded.json
+    pending = session.get(Event, pending_id)
+    planned, days = pending.anticipated_date, pending.number_of_days
+
+    if decision == "refused":
+        session.expunge_all()
+        saved = client.delete(f"/api/v1/milestones/events/{pending_id}", headers=auth_header)
+    else:
+        saved = _save(client, auth_header, session, pending_id, _milestone_request(extension, planned, days=days - 1))
+
+    assert saved.status_code == HTTPStatus.OK, saved.json
+    status = _status(client, auth_header, session, phase_id)
+    assert status["work_phase"]["is_completed"]
+    assert (status["extension_days_needed"], status["pending_extension_days"]) == (
+        (days, 0) if decision == "refused" else (1, days - 1))
+
+
 def _status(client, auth_header, session, phase_id):
     session.expunge_all()
     work_id = session.get(WorkPhase, phase_id).work_id
