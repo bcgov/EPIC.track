@@ -125,9 +125,10 @@ const PhaseAccordion = ({
     : `Upcoming ${isLegislated ? "Legislated " : ""}Phase`;
   const daysAhead = phase.total_number_of_days - phase.days_taken;
   const hasOverage = daysAhead < 0;
-  const overageDays = Math.abs(daysAhead);
   // By law a legislated phase can't close over its time limit, so it needs an extension instead.
-  const needsExtensionToComplete = hasOverage && isLegislated;
+  const extensionDaysNeeded = phase.extension_days_needed ?? 0;
+  const needsExtensionToComplete = isLegislated && extensionDaysNeeded > 0;
+  const pendingExtensionDays = phase.pending_extension_days ?? 0;
   const needsResponsibilityToComplete =
     hasOverage &&
     !isLegislated &&
@@ -538,8 +539,9 @@ const PhaseAccordion = ({
                       needsExtensionToComplete ? (
                         <>
                           You must add a <b>Time Limit Extension</b> of at least{" "}
-                          {overageDays} day{overageDays !== 1 ? "s" : ""} before
-                          you can complete this phase.
+                          {extensionDaysNeeded} day
+                          {extensionDaysNeeded !== 1 ? "s" : ""}, dated or
+                          awaiting approval, before you can complete this phase.
                         </>
                       ) : (
                         <>
@@ -552,6 +554,15 @@ const PhaseAccordion = ({
                   />
                 </Box>
               )}
+            {isCompleted && pendingExtensionDays > 0 && (
+              <Box sx={{ display: "flex", width: "100%", padding: "0" }}>
+                <WarningBox
+                  title={`A Time Limit Extension of ${pendingExtensionDays} day${pendingExtensionDays !== 1 ? "s" : ""} is awaiting approval.`}
+                  subTitle="Enter its actual date once it's approved."
+                  isTitleBold={true}
+                />
+              </Box>
+            )}
           </ETAccordionDetails>
         </ETAccordion>
       </Box>

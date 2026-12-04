@@ -128,6 +128,7 @@ const EventForm = ({
   const [overageInterruptionKindId, setOverageInterruptionKindId] =
     useState<number>();
   const [overageReason, setOverageReason] = useState("");
+  const [overageAwaitingApproval, setOverageAwaitingApproval] = useState(false);
   const [selectedConfiguration, setSelectedConfiguration] =
     useState<EventConfiguration>();
   const anticipatedDateRef = useRef();
@@ -541,7 +542,7 @@ const EventForm = ({
     [event, createEvent, updateEvent],
   );
 
-  /** Adds the extension the END needs, then returns the END's planned date, which the extension pushed. */
+  /** Adds the extension the END needs, then returns the END's planned date, which a dated extension pushes. */
   const addExtensionForOverage = async (end: MilestoneEvent) => {
     const workPhaseId = Number(selectedWorkPhase?.id);
     const configuration = findTimeLimitExtensionConfiguration(
@@ -565,7 +566,9 @@ const EventForm = ({
         extensionDays,
         Number(overageActSectionId),
         overageReason,
-        Number(overageInterruptionKindId),
+        overageInterruptionKindId,
+        overageAwaitingApproval,
+        String(end.anticipated_date),
       ),
       true,
     );
@@ -957,7 +960,8 @@ const EventForm = ({
           saveButtonProps={{
             disabled:
               extensionDays > 0 &&
-              (!overageActSectionId || !overageInterruptionKindId),
+              (!overageActSectionId ||
+                (!overageAwaitingApproval && !overageInterruptionKindId)),
           }}
           cancelButtonText={lockDialogError ? "Go Back" : "No"}
           onOk={() => handleSaveEvent(undefined, pushEvents, true)}
@@ -979,6 +983,8 @@ const EventForm = ({
               onInterruptionKindChange={setOverageInterruptionKindId}
               reason={overageReason}
               onReasonChange={setOverageReason}
+              awaitingApproval={overageAwaitingApproval}
+              onAwaitingApprovalChange={setOverageAwaitingApproval}
             />
           )}
           {lockDialogError && (

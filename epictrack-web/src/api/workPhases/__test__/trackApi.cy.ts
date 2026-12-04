@@ -71,6 +71,8 @@ const trackPhaseInfo = {
   is_last_phase: 1,
   days_left: 40,
   days_taken: 50,
+  extension_days_needed: 6,
+  pending_extension_days: 4,
   overage_responsibility: [trackOverage],
 };
 
@@ -110,6 +112,8 @@ const phaseInfo = {
   is_last_phase: true,
   days_left: 40,
   days_taken: 50,
+  extension_days_needed: 6,
+  pending_extension_days: 4,
   overage_responsibility: [overage],
 };
 

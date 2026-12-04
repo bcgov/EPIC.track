@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import Moment from "moment";
-import { Grid, TextField } from "@mui/material";
+import {
+  FormControlLabel,
+  Grid,
+  Radio,
+  RadioGroup,
+  TextField,
+} from "@mui/material";
 import {
   ETFormLabel,
   ETFormLabelWithCharacterLimit,
@@ -29,9 +35,11 @@ interface ExtensionForOverageInputProps {
   onInterruptionKindChange: (interruptionKindId?: number) => void;
   reason: string;
   onReasonChange: (reason: string) => void;
+  awaitingApproval: boolean;
+  onAwaitingApprovalChange: (awaitingApproval: boolean) => void;
 }
 
-/** The Time Limit Extension a legislated END needs, added in the same step as the END. */
+/** The Time Limit Extension a legislated END needs, added in the same step as the END, dated or awaiting approval. */
 const ExtensionForOverageInput = ({
   days,
   endDate,
@@ -43,6 +51,8 @@ const ExtensionForOverageInput = ({
   onInterruptionKindChange,
   reason,
   onReasonChange,
+  awaitingApproval,
+  onAwaitingApprovalChange,
 }: ExtensionForOverageInputProps) => {
   const [actSections, setActSections] = useState<ListType[]>([]);
   const [kinds, setKinds] = useState<InterruptionKind[]>([]);
@@ -64,15 +74,35 @@ const ExtensionForOverageInput = ({
   }, [workTypeId]);
 
   const dayCount = `${days} day${days === 1 ? "" : "s"}`;
+  const endDay = Moment(endDate).format(MONTH_DAY_YEAR);
   return (
     <Grid container direction="column" gap={1} sx={{ mt: 2 }}>
       <ETParagraph data-cy="overage-extension-summary">
         This legislated phase would end {dayCount} over its time limit, and the
-        law requires a Time Limit Extension that covers it. A {days}-day
-        extension dated {Moment(endDate).format(MONTH_DAY_YEAR)} will be added
-        first.
+        law requires a Time Limit Extension that covers it.{" "}
+        {awaitingApproval
+          ? `A ${days}-day extension awaiting approval will be added first, without a date. Enter its actual date once it's approved.`
+          : `A ${days}-day extension dated ${endDay} will be added first.`}
       </ETParagraph>
-      <ETFormLabel required>Cause</ETFormLabel>
+      <RadioGroup
+        data-cy="overage-extension-approval"
+        value={awaitingApproval ? "awaiting" : "approved"}
+        onChange={(e) =>
+          onAwaitingApprovalChange(e.target.value === "awaiting")
+        }
+      >
+        <FormControlLabel
+          value="approved"
+          control={<Radio />}
+          label={`Approved: dated ${endDay}`}
+        />
+        <FormControlLabel
+          value="awaiting"
+          control={<Radio />}
+          label="Awaiting approval: add it without a date"
+        />
+      </RadioGroup>
+      <ETFormLabel required={!awaitingApproval}>Cause</ETFormLabel>
       <div data-cy="overage-interruption-kind">
         <TrackSelect
           options={kinds}

@@ -255,23 +255,36 @@ class EventService:
 
     @classmethod
     def _check_phase_can_close(cls, work_phase: WorkPhase, phase_events: List[Event], end_date: datetime) -> None:
-        """Over its time, a legislated phase needs an extension covering it (the law); others may need a responsibility."""
-        overage_days = cls._overage_days_if_ended(work_phase, phase_events, end_date)
-        if overage_days is None:
+        """Refuse an end date that the phase's overage rules don't allow."""
+        refusal = cls._closing_refusal(work_phase, phase_events, end_date)
+        if refusal:
+            raise UnprocessableEntityError(refusal)
+
+    @classmethod
+    def _closing_refusal(cls, work_phase: WorkPhase, phase_events: List[Event], end_date: datetime) -> Optional[str]:
+        """Over its time, a legislated phase needs extensions covering it (the law); others may need a responsibility.
+
+        An undated extension is awaiting approval, and covers its days until it's dated.
+        """
+        days = WorkPhaseService.phase_days(work_phase, phase_events, end_date)
+        if days is None:
             current_app.logger.info("No start event found in the phase. Cannot calculate days taken or check overage responsibility.")
-        elif overage_days > 0 and work_phase.legislated:
-            raise UnprocessableEntityError(
-                "A legislated phase can't be completed over its time limit. Add a Time Limit Extension of "
-                f"at least {overage_days} day{'s' if overage_days != 1 else ''} first. "
-                "It can have the same date as the end."
-            )
-        elif overage_days > 0 and work_phase.requires_overage_responsibility:
-            responsibilities = PhaseOverageResponsibilityService.find_by_work_phase_id(work_phase.id, is_deleted=False)
-            if not responsibilities:
-                raise UnprocessableEntityError(
+            return None
+        if work_phase.legislated:
+            needed = days.extension_days_needed
+            if needed > 0:
+                return (
+                    "A legislated phase can't be completed over its time limit. Add a Time Limit Extension of "
+                    f"at least {needed} day{'s' if needed != 1 else ''} first, dated or awaiting approval. "
+                    "It can have the same date as the end."
+                )
+        elif days.days_over > 0 and work_phase.requires_overage_responsibility:
+            if not PhaseOverageResponsibilityService.find_by_work_phase_id(work_phase.id, is_deleted=False):
+                return (
                     "Cannot complete this phase over its time without an Overage Responsibility. "
                     "Select a responsibility first."
                 )
+        return None
 
     @classmethod
     def _update_event_from_plan(cls, event: Event, data: dict, push_events: bool, commit: bool) -> Event:
@@ -564,8 +577,8 @@ class EventService:
             e for e in cls.find_events(current_work_phase.work_id, None, PRIMARY_CATEGORIES)
             if e.event_configuration.work_phase_id == current_work_phase.id
         ]
-        overage_days = cls._overage_days_if_ended(current_work_phase, current_phase_events, actual_date)
-        return max(overage_days or 0, 0)
+        days = WorkPhaseService.phase_days(current_work_phase, current_phase_events, actual_date)
+        return days.extension_days_needed if days else 0
 
     @staticmethod
     def _overage_days_if_ended(current_work_phase: WorkPhase, current_phase_events: List[Event], end_date):
@@ -1015,34 +1028,22 @@ class EventService:
         outcome_id: int = None,
         throw_error: bool = True,
     ):
-        """Validate that overages have been dealt with before allowing the last phase to complete"""
+        """The last phase completes the work once its own overage rules allow its end date."""
         if not cls._is_last_phase(current_work_phase, all_work_phases) or cls._will_action_add_a_phase(event, outcome_id): # not last phase
             return True
         if event.event_configuration.event_position.value != EventPositionEnum.END.value: # not end event
             return True
         if not event.actual_date: # event is not completed
             return True
-
-        total_overage_days = 0
-        work_phases_with_status = WorkPhaseService.find_work_phases_status(event.work_id, EventService())
-        for phase_status in work_phases_with_status:
-            wp = phase_status.get("work_phase")
-            if wp.id == current_work_phase.id:
-                break
-            if wp.legislated:
-                total_overage_days += phase_status["days_taken"] - phase_status["total_number_of_days"]
         current_phase_events = [
             e for e in cls.find_events(event.work_id, None, PRIMARY_CATEGORIES)
             if e.event_configuration.work_phase_id == current_work_phase.id
         ]
-        # Nothing to count until the phase's START has happened.
-        days_difference = cls._overage_days_if_ended(current_work_phase, current_phase_events, event.actual_date) or 0
-        if total_overage_days + days_difference <= 0:
-            return True  # all good, no overage
+        refusal = cls._closing_refusal(current_work_phase, current_phase_events, event.actual_date)
+        if refusal is None:
+            return True
         if throw_error:
-            raise UnprocessableEntityError(
-                f"Overage days need to be addressed before completing the work. Total overage days: {total_overage_days + days_difference}"
-            )
+            raise UnprocessableEntityError(refusal)
         return False
 
     @classmethod
@@ -1238,8 +1239,8 @@ class EventService:
             event.event_configuration.event_category_id
             == EventCategoryEnum.EXTENSION.value
         ):
-            # return 0 days to be pushed unless actual date is entered
-            return 0 if not event.actual_date else event.number_of_days
+            # Nothing to push until it's dated, nor once its phase is complete: then it only adds to the time allowed.
+            return 0 if not event.actual_date or current_work_phase.is_completed else event.number_of_days
         if (
             event.event_configuration.event_category_id
             == EventCategoryEnum.SUSPENSION.value
@@ -1417,9 +1418,13 @@ class EventService:
                                 raise UnprocessableEndEventError(
                                     f"This milestone must occur before the end event '{end_event.name}'. Please update the anticipated date of '{end_event.name}' before proceeding."
                                 )
-                # Default check for previous events
-                previous_event = phase_events[event_index - 1]
-                if event_index > 0 and not previous_event.actual_date:
+                # Default check for previous events. An extension awaiting approval holds nothing up.
+                earlier = [
+                    e for e in phase_events[:event_index]
+                    if e.actual_date or e.event_configuration.role != _EXTENSION
+                ]
+                previous_event = earlier[-1] if earlier else None
+                if previous_event and not previous_event.actual_date:
                     raise UnprocessableEventError(
                         f"This milestone must occur before '{previous_event.name}'. Please change the anticipated date of that milestone before proceeding."
                     )

@@ -535,14 +535,15 @@ class TestEventServiceExtensionDaysRequired:
                     end_event, {}, PHASE_START + timedelta(days=end_day), phase
                 ) == expected
 
-    def test_a_planned_extension_doesn_t_count_until_it_s_dated(self, app):
-        """An extension with no actual date leaves the END needing the whole overage."""
+    @pytest.mark.parametrize("pending_days, expected", [(10, 0), (7, 3)])
+    def test_an_extension_awaiting_approval_counts_toward_the_end(self, app, pending_days, expected):
+        """An extension with no actual date is awaiting approval, and covers its days of the overage."""
         with app.app_context():
-            phase, end_event, events = _legislated_phase(10, 0, True, extension_dated=False)
+            phase, end_event, events = _legislated_phase(pending_days, 0, True, extension_dated=False)
             with patch.object(EventService, 'find_events', return_value=events):
                 assert EventService._extension_days_required(  # pylint: disable=protected-access
                     end_event, {}, PHASE_START + timedelta(days=20), phase
-                ) == 10
+                ) == expected
 
     @pytest.mark.parametrize(
         "legislated, position, old_actual, new_actual",
@@ -721,8 +722,9 @@ class TestEventServiceGetNumberOfDaysToBePushed:
 
             assert result == 0
 
-    def test_get_number_of_days_extension_with_actual(self, app, db):
-        """Test extension event returns number_of_days when actual date set."""
+    @pytest.mark.parametrize("phase_completed, expected", [(False, 30), (True, 0)])
+    def test_get_number_of_days_extension_with_actual(self, app, db, phase_completed, expected):
+        """A dated extension pushes its days, unless its phase is complete: approved late, it only adds time allowed."""
         with app.app_context():
             g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
             from api.models.event_category import EventCategoryEnum
@@ -733,11 +735,11 @@ class TestEventServiceGetNumberOfDaysToBePushed:
             mock_event.number_of_days = 30
             mock_event.event_configuration.event_category_id = EventCategoryEnum.EXTENSION.value
 
-            mock_work_phase = MagicMock()
+            mock_work_phase = MagicMock(is_completed=phase_completed)
 
             result = EventService._get_number_of_days_to_be_pushed(mock_event, None, mock_work_phase)
 
-            assert result == 30
+            assert result == expected
 
     def test_get_number_of_days_suspension_time_limit(self, app, db):
         """Test suspension time limit returns 0."""
