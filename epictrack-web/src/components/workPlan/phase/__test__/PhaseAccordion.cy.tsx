@@ -46,7 +46,10 @@ const basePhase = {
   },
 } as any;
 
-const mountOverPhase = (workPhase: Record<string, unknown>) =>
+const mountOverPhase = (
+  workPhase: Record<string, unknown>,
+  extensionDaysNeeded = 4,
+) =>
   cy.mount(
     <WorkplanContext.Provider
       value={{
@@ -65,6 +68,7 @@ const mountOverPhase = (workPhase: Record<string, unknown>) =>
           days_left: -4,
           days_taken: 14,
           total_number_of_days: 10,
+          extension_days_needed: extensionDaysNeeded,
           work_phase: {
             ...basePhase.work_phase,
             is_completed: false,
@@ -211,7 +215,7 @@ describe("PhaseAccordion", () => {
       "exist",
     );
     cy.contains(
-      "You must add a Time Limit Extension of at least 4 days before you can complete this phase.",
+      "You must add a Time Limit Extension of at least 4 days, dated or awaiting approval, before you can complete this phase.",
     ).should("exist");
     cy.contains("You must add an Overage Responsibility").should("not.exist");
   });
@@ -232,6 +236,7 @@ describe("PhaseAccordion", () => {
             ...basePhase,
             days_taken: 11,
             total_number_of_days: 10,
+            extension_days_needed: 1,
             work_phase: { ...basePhase.work_phase, is_completed: false },
           }}
           expanded={false}
@@ -245,8 +250,49 @@ describe("PhaseAccordion", () => {
     );
 
     cy.contains(
-      "You must add a Time Limit Extension of at least 1 day before you can complete this phase.",
+      "You must add a Time Limit Extension of at least 1 day, dated or awaiting approval, before you can complete this phase.",
     ).should("exist");
+  });
+
+  it("asks only for the days an extension awaiting approval doesn't cover", () => {
+    mountOverPhase({ legislated: true }, 1);
+
+    cy.contains("at least 1 day, dated or awaiting approval").should("exist");
+  });
+
+  it("asks for nothing once an extension awaiting approval covers the days over", () => {
+    mountOverPhase({ legislated: true }, 0);
+
+    cy.contains("Time Limit Extension").should("not.exist");
+  });
+
+  it("tells a completed phase that its extension is awaiting approval", () => {
+    cy.mount(
+      <WorkplanContext.Provider
+        value={{
+          ...initialWorkPlanContext,
+          work: { id: 101, work_type_id: 1 } as any,
+          selectedWorkPhase: { work_phase: { id: 99 } } as any,
+          setSelectedWorkPhase: cy.stub(),
+          getWorkPhases: cy.stub(),
+        }}
+      >
+        <PhaseAccordion
+          phase={{ ...basePhase, pending_extension_days: 16 }}
+          expanded={false}
+          onExpandHandler={cy.stub()}
+          showAnticipated={true}
+          showActual={false}
+          isCurrentPhase={false}
+        />
+      </WorkplanContext.Provider>,
+      { reduxStore: makeStore() },
+    );
+
+    cy.contains(
+      "A Time Limit Extension of 16 days is awaiting approval.",
+    ).should("exist");
+    cy.contains("Enter its actual date once it's approved.").should("exist");
   });
 
   it("tells a non-legislated phase that requires one to add a responsibility", () => {

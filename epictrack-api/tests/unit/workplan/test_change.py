@@ -377,6 +377,42 @@ def test_an_undated_extension_moves_nothing_but_its_children():
     assert (_planned(moved), moved.days_moved) == ({25: 17, 26: 18}, 0)
 
 
+def _ended(plan, *phase_ids):
+    """Record each phase's START and END on their planned dates, and the next START the day after, as closing does."""
+    for phase_id in phase_ids:
+        phase = plan.phase(phase_id)
+        for milestone in (plan.milestones[i] for i in phase.milestone_ids):
+            milestone.actual = milestone.anticipated
+        phase.completed = True
+        later = plan.phases[plan.phases.index(phase) + 1]
+        start = plan.milestones[later.milestone_ids[0]]
+        start.actual = start.anticipated
+    return plan
+
+
+@pytest.mark.parametrize("phase_id, end_day", [(2, 40), (1, 10)], ids=["legislated", "not legislated"])
+def test_an_extension_approved_after_its_phase_ended_moves_nothing(phase_id, end_day):
+    """Awaiting approval when the phase closed, it's dated after the END: it only adds to the time allowed."""
+    plan = _on_clock(_ended(_work(), 1, 2), 25, TIME_LIMIT_EXTENSION, end_day, 5, actual=False, phase_id=phase_id)
+
+    dated = _change(plan, 25, actual=end_day + 4, push=True)
+    added = _add_on_clock(_ended(_work(), 1, 2), TIME_LIMIT_EXTENSION, end_day + 4, 5, push=True, phase_id=phase_id)
+
+    assert (dated.milestones, dated.days_moved, dated.asks_to_push) == ({25: {"actual": _day(end_day + 4)}}, 0, False)
+    assert (dated.phases, added.phases, added.milestones, added.days_moved) == ({}, {}, {}, 0)
+
+
+def test_only_an_extension_can_be_dated_after_its_phase_ended():
+    """Any other milestone still has to be inside its phase, and an extension can't come before its START."""
+    plan = _ended(_work(), 1, 2)
+    plan.milestones[22].actual = None
+
+    with pytest.raises(ChangeRefusedError, match="outside its phase"):
+        _change(plan, 22, actual=44)
+    with pytest.raises(ChangeRefusedError, match="outside its phase"):
+        _add_on_clock(_ended(_work(), 1, 2), TIME_LIMIT_EXTENSION, 9, 5)
+
+
 def test_an_end_off_its_deadline_stays_when_the_deadline_moves():
     """The Lead's plan for the END is kept, and the warning says whether it's still past the deadline."""
     plan = _work()

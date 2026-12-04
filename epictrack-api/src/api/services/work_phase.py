@@ -172,6 +172,9 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
 
             result_item["days_left"] = days.days_left
             result_item["days_taken"] = days.days_taken
+            # For the current phase, as if it ended today.
+            result_item["extension_days_needed"] = days.extension_days_needed if work_phase.legislated else 0
+            result_item["pending_extension_days"] = days.pending_extension_days
             result_item["is_last_phase"] = index == len(work_phases)
             result_item["overage_responsibility"] = PhaseOverageResponsibilityService.find_by_work_phase_id(int(work_phase.id), is_deleted=False)
             result.append(result_item)

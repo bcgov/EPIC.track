@@ -125,6 +125,10 @@ export interface WorkPhaseAdditionalInfo {
   current_milestone: string;
   days_left: number;
   days_taken: number;
+  /** Extension days a legislated phase still needs to close, if it ended today. */
+  extension_days_needed?: number;
+  /** Days of undated extensions, awaiting approval. */
+  pending_extension_days?: number;
   end_milestone: EndEvent | null;
   is_last_phase: boolean;
   milestone_progress: number;

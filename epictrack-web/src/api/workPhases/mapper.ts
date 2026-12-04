@@ -64,6 +64,8 @@ export const toWorkPhaseAdditionalInfo = (
   is_last_phase: Boolean(dto.is_last_phase),
   days_left: dto.days_left,
   days_taken: dto.days_taken,
+  extension_days_needed: dto.extension_days_needed,
+  pending_extension_days: dto.pending_extension_days,
   overage_responsibility: dto.overage_responsibility?.map(
     toOverageResponsibility,
   ),

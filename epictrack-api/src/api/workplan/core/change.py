@@ -206,8 +206,11 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
             if milestone.actual and request.number_of_days != milestone.number_of_days:
                 if not request.correcting:
                     raise ChangeRefusedError("An extension's days can't be changed once it's dated.")
-                return request.number_of_days - milestone.number_of_days
-            return request.number_of_days if self.recording else 0
+                change = request.number_of_days - milestone.number_of_days
+            else:
+                change = request.number_of_days if self.recording else 0
+            # Approved after its phase ended, it only adds to the phase's time allowed.
+            return 0 if self._ended(self.phase) else change
         if milestone.role == TIME_LIMIT_SUSPENSION:
             return self._suspension_change()
         if milestone.role == TIME_LIMIT_RESUMPTION:
@@ -499,8 +502,16 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
     def _outside(self, milestone: PlanMilestone) -> bool:
         if milestone.position != tpl.INTERMEDIATE:
             return False
-        start, end = self._bounds(self.plan.phase(milestone.phase_id))
+        phase = self.plan.phase(milestone.phase_id)
+        start, end = self._bounds(phase)
+        if milestone.role == TIME_LIMIT_EXTENSION and milestone.actual and self._ended(phase):
+            # The Minister can approve it after the phase ended.
+            return milestone.date < start
         return not start <= milestone.date <= end
+
+    def _ended(self, phase: PlanPhase) -> bool:
+        end = self.plan.boundary(phase, tpl.END)
+        return phase.completed or bool(end and end.actual)
 
     def _bounds(self, phase: PlanPhase):
         """The phase's start and end, as its START and END milestones have them."""

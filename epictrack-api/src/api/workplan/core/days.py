@@ -58,17 +58,24 @@ class PhaseDays(NamedTuple):
     suspended_days: int
     days_taken: int
     days_left: int
+    # Undated extensions: awaiting approval, they count toward closing the phase but not toward its time allowed.
+    pending_extension_days: int = 0
 
     @property
     def days_over(self) -> int:
         """Days taken beyond the time allowed, or below 0 when there's time left."""
         return self.days_taken - self.time_allowed
 
+    @property
+    def extension_days_needed(self) -> int:
+        """Days over that no extension, dated or awaiting approval, covers yet."""
+        return max(0, self.days_over - self.pending_extension_days)
+
 
 def phase_days(facts: PhaseFacts, today: date) -> PhaseDays:
     """Count a phase's days.
 
-    Extensions count once they have an actual date. A suspension pauses the clock: its days leave the days taken,
+    Extensions count once they have an actual date; until then they're awaiting approval. A suspension pauses the clock: its days leave the days taken,
     while one still running counts up to today in the current phase. Day One counts the start day as day 1.
     """
     extension_days = _dated_days(facts.milestones, TIME_LIMIT_EXTENSION)
@@ -88,7 +95,8 @@ def phase_days(facts: PhaseFacts, today: date) -> PhaseDays:
         elapsed = 0
     days_taken = max(0, elapsed - suspended_days)
     days_left = time_allowed - days_taken if facts.is_current else time_allowed
-    return PhaseDays(time_allowed, extension_days, suspended_days, days_taken, days_left)
+    pending = sum(m.number_of_days or 0 for m in facts.milestones if m.role == TIME_LIMIT_EXTENSION and m.actual_date is None)
+    return PhaseDays(time_allowed, extension_days, suspended_days, days_taken, days_left, pending)
 
 
 def deadline(start: date, time_limit: int, day_basis: str, milestones: List[Milestone]) -> date:
