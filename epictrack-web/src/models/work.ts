@@ -129,6 +129,10 @@ export interface WorkPhaseAdditionalInfo {
   extension_days_needed?: number;
   /** Days of undated extensions, awaiting approval. */
   pending_extension_days?: number;
+  /** Days taken beyond the original time limit, whatever extensions allow. */
+  days_over_limit?: number;
+  /** Over its original time limit with no Overage Responsibility, as if it ended today. */
+  overage_responsibility_needed?: boolean;
   end_milestone: EndEvent | null;
   is_last_phase: boolean;
   milestone_progress: number;

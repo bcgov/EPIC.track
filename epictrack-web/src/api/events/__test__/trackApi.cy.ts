@@ -161,6 +161,7 @@ describe("Track events api", () => {
         subsequent_event_push_required: false,
         days_pushed: 3,
         extension_days_required: 2,
+        overage_responsibility_required: true,
       },
     ).as("check");
     cy.intercept(
@@ -281,6 +282,7 @@ describe("Track events api", () => {
         subsequent_event_push_required: false,
         days_pushed: 3,
         extension_days_required: 2,
+        overage_responsibility_required: true,
       },
     );
     cy.wait("@check").then(({ request }) => {

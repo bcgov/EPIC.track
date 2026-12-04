@@ -118,6 +118,7 @@ export const toDateCheck = (
   subsequent_event_push_required: dto.subsequent_event_push_required,
   days_pushed: dto.days_pushed,
   extension_days_required: dto.extension_days_required ?? 0,
+  overage_responsibility_required: dto.overage_responsibility_required ?? false,
 });
 
 export const toInterruptionKind = (

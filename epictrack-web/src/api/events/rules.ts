@@ -37,10 +37,13 @@ export const isOpenHouse = (config: Config) =>
 export const isTimeLimitSuspension = (config: Config) =>
   config?.role === EventRole.TIME_LIMIT_SUSPENSION;
 
-/** A Time Limit Extension or Suspension, which records its cause as an interruption kind. */
+/** A Time Limit Suspension records its cause as an interruption kind. */
 export const takesInterruptionKind = (config: Config) =>
-  config?.role === EventRole.TIME_LIMIT_EXTENSION ||
   config?.role === EventRole.TIME_LIMIT_SUSPENSION;
+
+/** A Time Limit Extension's cause is its phase's Overage Responsibility. */
+export const takesOverageResponsibility = (config: Config) =>
+  config?.role === EventRole.TIME_LIMIT_EXTENSION;
 
 export const isStartEvent = (config: Config) =>
   config?.event_position === EventPosition.START;
@@ -70,9 +73,6 @@ export const requiresNumberOfDays = (config: Config) =>
 export const kindsFor = (kinds: InterruptionKind[], role?: string | null) =>
   kinds.filter((kind) => kind.role === role);
 
-export const extensionKinds = (kinds: InterruptionKind[]) =>
-  kindsFor(kinds, EventRole.TIME_LIMIT_EXTENSION);
-
 export const PHASE_ENGINE_V2 = "v2";
 
 /** Under v2, an extended_edit user can correct a dated milestone, or delete one, and the dates re-plan. */
@@ -85,12 +85,21 @@ export const canChangeRecord = (
   phaseEngine === PHASE_ENGINE_V2 &&
   extendedEditor;
 
-/** The cause of an extension or suspension is needed when its actual date is entered. */
+/** A suspension's cause is needed when its actual date is entered. */
 export const requiresInterruptionKind = (
   config: Config,
   actualAdded: boolean,
   event?: MilestoneEvent,
 ) => actualAdded && !event?.actual_date && takesInterruptionKind(config);
+
+/** An extension's phase needs its Overage Responsibility when the extension is added or dated. */
+export const requiresOverageResponsibility = (
+  config: Config,
+  actualAdded: boolean,
+  event?: MilestoneEvent,
+) =>
+  takesOverageResponsibility(config) &&
+  (!event || (actualAdded && !event.actual_date));
 
 /** A suspension still running can have its estimate revised, though it's dated. */
 export const isEstimateRevisable = (
@@ -152,7 +161,6 @@ export const extensionForOverage = (
   days: number,
   actSectionId: number,
   reason: string,
-  interruptionKindId?: number,
   awaitingApproval = false,
   plannedEndDate?: string,
 ): MilestoneEventInput => ({
@@ -168,7 +176,6 @@ export const extensionForOverage = (
   number_of_days: days,
   act_section_id: actSectionId,
   reason: reason || undefined,
-  interruption_kind_id: interruptionKindId || undefined,
 });
 
 /** The milestone type a suspended phase must add next. */
@@ -226,6 +233,10 @@ export const showsDatePushWarning = (
 export const extensionDaysRequired = (
   dateCheck: MilestoneEventDateCheck | undefined,
 ) => dateCheck?.extension_days_required ?? 0;
+
+export const overageResponsibilityRequired = (
+  dateCheck: MilestoneEventDateCheck | undefined,
+) => Boolean(dateCheck?.overage_responsibility_required);
 
 /** Extensions push later events without asking. */
 export const isPushPreconfirmed = (event: MilestoneEvent | undefined) =>

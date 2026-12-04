@@ -31,3 +31,11 @@ def v2(app):
     app.config["PHASE_ENGINE"] = engine.V2
     yield
     app.config["PHASE_ENGINE"] = engine.V1
+
+
+@pytest.fixture(params=[engine.V1, engine.V2])
+def phase_engine(app, request):
+    """Run the test under each engine."""
+    app.config["PHASE_ENGINE"] = request.param
+    yield request.param
+    app.config["PHASE_ENGINE"] = engine.V1

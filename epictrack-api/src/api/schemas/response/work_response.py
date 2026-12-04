@@ -261,6 +261,12 @@ class WorkPhaseAdditionalInfoResponseSchema(Schema):
     pending_extension_days = fields.Number(
         metadata={"description": "Days of Time Limit Extension in the phase awaiting approval, with no actual date yet"}
     )
+    days_over_limit = fields.Number(
+        metadata={"description": "Days taken beyond the phase's original time limit, whatever its extensions allow"}
+    )
+    overage_responsibility_needed = fields.Boolean(
+        metadata={"description": "Whether the phase needs an Overage Responsibility to close, if it ended today"}
+    )
     overage_responsibility = fields.Nested(
         PhaseOverageResponsibilityResponseSchema(many=True),
         metadata={"description": "Responsibility for any overage in the phase"}

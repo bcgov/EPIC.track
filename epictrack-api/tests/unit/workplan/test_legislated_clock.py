@@ -21,7 +21,7 @@ from api.models import PRIMARY_CATEGORIES, Event, EventConfiguration, Interrupti
 from api.models.event_category import EventCategoryEnum
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.workplan.core.days import TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION
-from tests.unit.workplan.work_plan_api import boundary, events, first_work_with
+from tests.unit.workplan.work_plan_api import boundary, events, first_work_with, record_responsibility
 from tests.utilities.factory_scenarios import TestJwtClaims
 from tests.utilities.factory_utils import factory_auth_header
 
@@ -55,18 +55,21 @@ def _role(role):
 
 
 def _request(configuration, day, days=0, dated=True):
-    """The milestone's fields, with the first kind for its role when dating an extension or suspension needs one."""
+    """The milestone's fields, with the first kind when dating a suspension needs one."""
     request = {
         "name": configuration.name, "event_configuration_id": configuration.id, "anticipated_date": day.isoformat(),
         "number_of_days": days, **({"actual_date": day.isoformat()} if dated else {}),
     }
-    if dated and configuration.role in (TIME_LIMIT_EXTENSION, TIME_LIMIT_SUSPENSION):
+    if dated and configuration.role == TIME_LIMIT_SUSPENSION:
         kind = InterruptionKind.query.filter_by(role=configuration.role).order_by(InterruptionKind.sort_order).first()
         request["interruption_kind_id"] = kind.id
     return request
 
 
 def _add(client, auth_header, session, phase_id, request, push=False):
+    """Add a milestone. An extension's phase gets its Overage Responsibility first, as the form saves it with one."""
+    if session.get(EventConfiguration, request["event_configuration_id"]).role == TIME_LIMIT_EXTENSION:
+        record_responsibility(client, auth_header, session, phase_id)
     session.expunge_all()
     return client.post(f"/api/v1/milestones/workphases/{phase_id}/events?push_events={str(push).lower()}",
                        json=request, headers=auth_header)

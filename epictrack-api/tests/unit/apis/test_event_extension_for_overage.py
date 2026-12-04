@@ -30,14 +30,15 @@ DAYS_OVER = 5
 
 
 def test_extension_added_with_the_end_lets_a_legislated_phase_close(client, jwt):
-    """The date check gives the days needed; an extension of that many days, dated with the END, lets the END save."""
+    """An extension of the days the date check asks for, dated with the END, and a responsibility let the END save."""
     headers = factory_auth_header(jwt=jwt, claims=TestJwtClaims.staff_admin_role)
     g.token_info = TestJwtClaims.staff_admin_role
     response = client.post(
         urljoin(API_BASE_URL, "works"), json=prepare_work_payload(TestWorkInfo.assessment_work.value), headers=headers
     )
     assert response.status_code == HTTPStatus.CREATED, response.json
-    phase_id, number_of_days = _first_legislated_phase_under_way(response.json["id"])
+    work_id = response.json["id"]
+    phase_id, number_of_days = _first_legislated_phase_under_way(work_id)
     end = _milestone(phase_id, EventPositionEnum.END)
     end_id, planned_end = end.id, end.anticipated_date
     end_date = _milestone(phase_id, EventPositionEnum.START).actual_date + timedelta(days=number_of_days + DAYS_OVER)
@@ -64,6 +65,11 @@ def test_extension_added_with_the_end_lets_a_legislated_phase_close(client, jwt)
 
     assert added.status_code == HTTPStatus.CREATED, added.get_data(as_text=True)
     assert _check(client, headers, end_id, end_date)["extension_days_required"] == 0
+    assert _check(client, headers, end_id, end_date)["overage_responsibility_required"] is True
+    recorded = client.post(urljoin(API_BASE_URL, "overage-responsibilities"), headers=headers, json={
+        "work_phase_id": phase_id, "responsibility": "PROPONENT", "work_id": work_id})
+    assert recorded.status_code == HTTPStatus.CREATED, recorded.get_data(as_text=True)
+    db.session.expunge_all()
     saved = _save_end(client, headers, end_id, end_date)
     assert saved.status_code == HTTPStatus.OK, saved.get_data(as_text=True)
     db.session.expire_all()

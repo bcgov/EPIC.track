@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for the kinds of extension and suspension, and when a milestone needs one."""
+"""Tests for the kinds of extension and suspension, and when a suspension needs one."""
 from datetime import timedelta
 from http import HTTPStatus
 from unittest.mock import patch
@@ -68,11 +68,10 @@ def test_the_kinds_are_the_work_type_s_rule_set_s(client, auth_header):
 
 
 @pytest.mark.usefixtures("v2")
-@pytest.mark.parametrize("role, code", [(EXTENSION, "PROPONENT_EXTENSION"), (SUSPENSION, "FORCE_MAJEURE_SUSPENSION")])
-def test_under_v2_a_dated_extension_or_suspension_needs_its_kind(client, auth_header, session, role, code):
-    """It's refused without one, and saved with the kind it was given."""
-    _, (phase, configuration) = first_work_with(client, auth_header, session, _with_role(role))
-    without, kind = _request(configuration, phase), _kind(code)
+def test_under_v2_a_dated_suspension_needs_its_kind(client, auth_header, session):
+    """It's refused without one, and saved with the kind it was given. An extension's cause is its phase's."""
+    _, (phase, configuration) = first_work_with(client, auth_header, session, _with_role(SUSPENSION))
+    without, kind = _request(configuration, phase), _kind("FORCE_MAJEURE_SUSPENSION")
     phase_id, with_kind = phase.id, {**without, "interruption_kind_id": kind}
 
     refused = _add(client, auth_header, session, phase_id, without)
@@ -125,9 +124,9 @@ def test_v1_dates_an_extension_without_a_kind_and_v2_still_edits_it(app, client,
 
 @pytest.mark.usefixtures("v2")
 def test_under_v2_the_kind_can_t_be_cleared_as_the_milestone_is_dated(client, auth_header, session):
-    """Dating a planned extension keeps the kind it has, but not when the same save clears it."""
-    _, (phase, configuration) = first_work_with(client, auth_header, session, _with_role(EXTENSION))
-    planned = _request(configuration, phase, dated=False, interruption_kind_id=_kind("EAO_EXTENSION"))
+    """Dating a planned suspension keeps the kind it has, but not when the same save clears it."""
+    _, (phase, configuration) = first_work_with(client, auth_header, session, _with_role(SUSPENSION))
+    planned = _request(configuration, phase, dated=False, interruption_kind_id=_kind("PROPONENT_SUSPENSION"))
     dated = {**_request(configuration, phase), "interruption_kind_id": None}
     added = _add(client, auth_header, session, phase.id, planned)
 

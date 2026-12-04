@@ -117,7 +117,7 @@ describe("Event extension and decision inputs", () => {
     cy.contains("57/60 characters left").should("exist");
   });
 
-  it("asks the cause of a time limit extension or suspension, and a suspension's estimate", () => {
+  it("asks a suspension's cause and estimate, and a time limit extension's overage responsibility", () => {
     cy.stub(eventsApi, "listInterruptionKinds")
       .as("listInterruptionKinds")
       .resolves([
@@ -147,6 +147,7 @@ describe("Event extension and decision inputs", () => {
               isFormFieldsLocked={false}
               configuration={{ id: 1, role } as any}
               kindRequired
+              responsibilityRequired
             />
           </FormWrapper>
         </WorkplanContext.Provider>,
@@ -160,13 +161,20 @@ describe("Event extension and decision inputs", () => {
     cy.contains('[role="option"]', "Proponent suspension").should("exist");
     cy.contains('[role="option"]', "Proponent extension").should("not.exist");
     cy.contains("Estimated Days Suspended").should("exist");
+    cy.get('[data-cy="extension-overage-responsibility"]').should("not.exist");
 
     mount("TIME_LIMIT_EXTENSION");
-    cy.get('[data-cy="interruption-kind"]').should("exist");
+    cy.get('[data-cy="interruption-kind"]').should("not.exist");
+    cy.get('[data-cy="extension-overage-responsibility"] input')
+      .first()
+      .click({ force: true });
+    cy.contains('[role="option"]', "Proponent").should("exist");
+    cy.contains('[role="option"]', "Partner Agency").should("exist");
     cy.contains("Estimated Days Suspended").should("not.exist");
 
     mount(null);
     cy.get('[data-cy="interruption-kind"]').should("not.exist");
+    cy.get('[data-cy="extension-overage-responsibility"]').should("not.exist");
     cy.contains("Act Section").should("exist");
   });
 

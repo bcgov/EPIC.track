@@ -16,7 +16,7 @@ interface ExtensionInputProps {
   daysLocked?: boolean;
   onChangeDay: () => void;
   configuration?: EventConfiguration | null;
-  kindRequired?: boolean;
+  responsibilityRequired?: boolean;
 }
 const ExtensionInput = (props: ExtensionInputProps) => {
   const {
@@ -107,7 +107,7 @@ const ExtensionInput = (props: ExtensionInputProps) => {
       <ExtensionSuspensionInput
         isFormFieldsLocked={props.isFormFieldsLocked}
         configuration={props.configuration}
-        kindRequired={props.kindRequired}
+        responsibilityRequired={props.responsibilityRequired}
       />
     </>
   );

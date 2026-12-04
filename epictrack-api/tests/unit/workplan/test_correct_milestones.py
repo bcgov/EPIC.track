@@ -18,10 +18,10 @@ from unittest.mock import patch
 
 import pytest
 
-from api.models import Event, EventConfiguration, InterruptionKind, WorkPhase
+from api.models import Event, EventConfiguration, WorkPhase
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.workplan import engine
-from tests.unit.workplan.work_plan_api import boundary, events, first_work, first_work_with, phases
+from tests.unit.workplan.work_plan_api import boundary, events, first_work, first_work_with, phases, record_responsibility
 from tests.utilities.factory_scenarios import TestJwtClaims
 from tests.utilities.factory_utils import factory_auth_header
 
@@ -138,11 +138,11 @@ def test_deleting_a_dated_extension_needs_extended_edit_and_shortens_the_deadlin
     configuration, end = _extension(second), boundary(second, EventPositionEnum.END)
     end_id, planned_end = end.id, end.anticipated_date
     day = boundary(second, EventPositionEnum.START).anticipated_date + timedelta(days=2)
-    kind = InterruptionKind.query.filter_by(code="PROPONENT_EXTENSION").one().id
     request = {"name": configuration.name, "event_configuration_id": configuration.id, "anticipated_date": day.isoformat(),
-               "actual_date": day.isoformat(), "number_of_days": 10, "interruption_kind_id": kind}
+               "actual_date": day.isoformat(), "number_of_days": 10}
 
     with patch.dict(app.config, {"PHASE_ENGINE": engine.V2}):
+        record_responsibility(client, auth_header, session, second.id)
         session.expunge_all()
         added = client.post(f"/api/v1/milestones/workphases/{second.id}/events?push_events=false", json=request,
                             headers=auth_header)

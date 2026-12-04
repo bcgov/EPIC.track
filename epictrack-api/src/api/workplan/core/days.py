@@ -60,6 +60,8 @@ class PhaseDays(NamedTuple):
     days_left: int
     # Undated extensions: awaiting approval, they count toward closing the phase but not toward its time allowed.
     pending_extension_days: int = 0
+    # Days taken beyond the time limit, or the planned length without one, whatever extensions allow.
+    days_over_limit: int = 0
 
     @property
     def days_over(self) -> int:
@@ -96,7 +98,8 @@ def phase_days(facts: PhaseFacts, today: date) -> PhaseDays:
     days_taken = max(0, elapsed - suspended_days)
     days_left = time_allowed - days_taken if facts.is_current else time_allowed
     pending = sum(m.number_of_days or 0 for m in facts.milestones if m.role == TIME_LIMIT_EXTENSION and m.actual_date is None)
-    return PhaseDays(time_allowed, extension_days, suspended_days, days_taken, days_left, pending)
+    over_limit = days_taken - (facts.time_limit or facts.planned_days)
+    return PhaseDays(time_allowed, extension_days, suspended_days, days_taken, days_left, pending, over_limit)
 
 
 def deadline(start: date, time_limit: int, day_basis: str, milestones: List[Milestone]) -> date:
