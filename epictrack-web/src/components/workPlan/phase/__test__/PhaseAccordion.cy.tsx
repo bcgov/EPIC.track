@@ -49,6 +49,7 @@ const basePhase = {
 const mountOverPhase = (
   workPhase: Record<string, unknown>,
   extensionDaysNeeded = 4,
+  phase: Record<string, unknown> = {},
 ) =>
   cy.mount(
     <WorkplanContext.Provider
@@ -68,7 +69,9 @@ const mountOverPhase = (
           days_left: -4,
           days_taken: 14,
           total_number_of_days: 10,
+          days_over_limit: 4,
           extension_days_needed: extensionDaysNeeded,
+          ...phase,
           work_phase: {
             ...basePhase.work_phase,
             is_completed: false,
@@ -154,6 +157,7 @@ describe("PhaseAccordion", () => {
       days_left: -4,
       days_taken: 14,
       total_number_of_days: 10,
+      days_over_limit: 4,
       work_phase: {
         ...basePhase.work_phase,
         is_completed: false,
@@ -236,6 +240,7 @@ describe("PhaseAccordion", () => {
             ...basePhase,
             days_taken: 11,
             total_number_of_days: 10,
+            days_over_limit: 1,
             extension_days_needed: 1,
             work_phase: { ...basePhase.work_phase, is_completed: false },
           }}
@@ -296,16 +301,56 @@ describe("PhaseAccordion", () => {
   });
 
   it("tells a non-legislated phase that requires one to add a responsibility", () => {
-    mountOverPhase({
-      legislated: false,
-      requires_overage_responsibility: true,
-    });
+    mountOverPhase(
+      {
+        legislated: false,
+        requires_overage_responsibility: true,
+      },
+      4,
+      { overage_responsibility_needed: true },
+    );
 
     cy.contains("You've exceeded the timeline in Readiness.").should("exist");
     cy.contains(
       "You must add an Overage Responsibility before you can complete this phase.",
     ).should("exist");
     cy.contains("Time Limit Extension").should("not.exist");
+  });
+
+  it("asks a legislated phase an extension covers for its responsibility", () => {
+    mountOverPhase({ legislated: true }, 0, {
+      days_left: 0,
+      total_number_of_days: 14,
+      overage_responsibility_needed: true,
+    });
+
+    cy.contains("days over)").should("not.exist");
+    cy.contains("Overage Responsibility").find("span").should("have.text", "*");
+    cy.contains(
+      "You must add an Overage Responsibility before you can complete this phase.",
+    ).should("exist");
+    cy.contains("Time Limit Extension").should("not.exist");
+  });
+
+  it("asks for the extension and the responsibility together", () => {
+    mountOverPhase({ legislated: true }, 4, {
+      overage_responsibility_needed: true,
+    });
+
+    cy.contains(
+      "You must add a Time Limit Extension of at least 4 days, dated or awaiting approval, and an Overage Responsibility before you can complete this phase.",
+    ).should("exist");
+  });
+
+  it("shows no Overage Responsibility within the original time limit", () => {
+    mountOverPhase({ legislated: true }, 0, {
+      days_over_limit: 0,
+      days_left: 0,
+      total_number_of_days: 14,
+    });
+
+    cy.contains("Overage Responsibility").should("not.exist");
+    cy.contains("You must add").should("not.exist");
   });
 
   it("doesn't require a responsibility when the phase says it isn't needed", () => {
@@ -332,6 +377,7 @@ describe("PhaseAccordion", () => {
       days_left: -1,
       days_taken: 11,
       total_number_of_days: 10,
+      days_over_limit: 1,
       work_phase: {
         ...basePhase.work_phase,
         is_completed: false,
@@ -379,6 +425,7 @@ describe("PhaseAccordion", () => {
       days_left: -2,
       days_taken: 12,
       total_number_of_days: 10,
+      days_over_limit: 2,
       work_phase: {
         ...basePhase.work_phase,
         is_completed: false,
@@ -468,6 +515,7 @@ describe("PhaseAccordion", () => {
       days_left: -3,
       days_taken: 13,
       total_number_of_days: 10,
+      days_over_limit: 3,
       next_milestone: "Decision",
       end_milestone: {
         ...basePhase.end_milestone,
@@ -522,6 +570,7 @@ describe("PhaseAccordion", () => {
       days_left: -1,
       days_taken: 11,
       total_number_of_days: 10,
+      days_over_limit: 1,
       work_phase: {
         ...basePhase.work_phase,
         is_completed: false,
@@ -577,6 +626,7 @@ describe("PhaseAccordion", () => {
       days_left: -1,
       days_taken: 11,
       total_number_of_days: 10,
+      days_over_limit: 1,
       work_phase: {
         ...basePhase.work_phase,
         is_completed: false,

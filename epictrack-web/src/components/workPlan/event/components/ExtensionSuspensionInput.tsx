@@ -5,13 +5,15 @@ import ControlledSelectV2 from "../../../shared/controlledInputComponents/Contro
 import { ListType } from "../../../../models/code";
 import { InterruptionKind } from "../../../../models/event";
 import EventConfiguration from "../../../../models/eventConfiguration";
-import { useFormContext } from "react-hook-form";
+import { Controller, useFormContext } from "react-hook-form";
 import {
   eventsApi,
   isTimeLimitSuspension,
   kindsFor,
   takesInterruptionKind,
+  takesOverageResponsibility,
 } from "api/events";
+import OverageResponsibilitySelect from "../../phase/overageResponsibility/OverageResponsibilitySelect";
 import { WorkplanContext } from "../../WorkPlanContext";
 import { showNotification } from "../../../shared/notificationProvider";
 import { COMMON_ERROR_MESSAGE } from "../../../../constants/application-constant";
@@ -19,8 +21,10 @@ import { COMMON_ERROR_MESSAGE } from "../../../../constants/application-constant
 interface ExtensionSuspensionInputProps {
   isFormFieldsLocked: boolean;
   configuration?: EventConfiguration | null;
-  /** The cause is required while the actual date is being entered. */
+  /** A suspension's cause is required while the actual date is being entered. */
   kindRequired?: boolean;
+  /** An extension's cause, its phase's Overage Responsibility, is required to add or date it. */
+  responsibilityRequired?: boolean;
   /** A running suspension's estimate stays editable after it's dated. */
   estimateRevisable?: boolean;
   onChangeDay?: () => void;
@@ -35,11 +39,13 @@ const ExtensionSuspensionInput = (props: ExtensionSuspensionInputProps) => {
   };
   const {
     register,
+    control,
     formState: { errors },
   } = useFormContext();
   const ctx = useContext(WorkplanContext);
   const takesKind = takesInterruptionKind(props.configuration);
   const suspension = isTimeLimitSuspension(props.configuration);
+  const takesResponsibility = takesOverageResponsibility(props.configuration);
 
   useEffect(() => {
     const eaActId = ctx.work?.ea_act_id;
@@ -66,6 +72,26 @@ const ExtensionSuspensionInput = (props: ExtensionSuspensionInputProps) => {
 
   return (
     <>
+      {takesResponsibility && (
+        <Grid item xs={12} data-cy="extension-overage-responsibility">
+          <ETFormLabel required={props.responsibilityRequired}>
+            Overage Responsibility
+          </ETFormLabel>
+          <Controller
+            name="overage_responsibilities"
+            control={control}
+            render={({ field, fieldState }) => (
+              <OverageResponsibilitySelect
+                value={field.value ?? []}
+                onChange={field.onChange}
+                disabled={props.isFormFieldsLocked}
+                error={!!fieldState.error}
+                helperText={fieldState.error?.message}
+              />
+            )}
+          />
+        </Grid>
+      )}
       {takesKind && (
         <Grid item xs={12} data-cy="interruption-kind">
           <ETFormLabel required={props.kindRequired}>Cause</ETFormLabel>

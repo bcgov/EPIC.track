@@ -12,13 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Helpers for driving work plans through the API in tests."""
+from datetime import timedelta
 from http import HTTPStatus
+from types import SimpleNamespace
 
 from api.models import Event, EventConfiguration, Work, WorkPhase, WorkTemplate
+from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.models.phase_code import PhaseVisibilityEnum
+from api.workplan.core.days import TIME_LIMIT_EXTENSION
 from tests.utilities.helpers import prepare_work_payload
 
 WORK_START = "2024-01-01T00:00:00-08:00"
+DAYS_LATE = 3
 
 
 def create_work(client, auth_header, session, work_type_id, title):
@@ -60,3 +65,106 @@ def first_work_with(client, auth_header, session, wanted):
         if found:
             return work, found
     raise AssertionError("no test template has what the test needs")
+
+
+def extension_configuration(phase):
+    """The phase's Time Limit Extension configuration, if it has one."""
+    return EventConfiguration.query.filter_by(
+        work_phase_id=phase.id, is_active=True, visibility=EventTemplateVisibilityEnum.OPTIONAL,
+        role=TIME_LIMIT_EXTENSION).order_by(EventConfiguration.id).first()
+
+
+def first_legislated_with_extension(work_phases):
+    """The first legislated phase that can take a Time Limit Extension, with its configuration."""
+    return next(((phase, extension_configuration(phase)) for phase in work_phases
+                 if phase.legislated and extension_configuration(phase)), None)
+
+
+def under_way(client, auth_header, session, wanted=first_legislated_with_extension):
+    """The phase `wanted` picks, with every phase before it completed and every milestone before its END dated."""
+    work, (phase, extension) = first_work_with(client, auth_header, session, wanted)
+    for earlier in phases(work):
+        start = boundary(earlier, EventPositionEnum.START)
+        start.actual_date = start.anticipated_date
+        if earlier.id == phase.id:
+            for event in events(earlier):
+                if event.event_configuration.event_position == EventPositionEnum.INTERMEDIATE:
+                    event.actual_date = start.actual_date
+            break
+        end = boundary(earlier, EventPositionEnum.END)
+        end.actual_date = end.anticipated_date
+        earlier.is_completed = True
+    work.current_work_phase_id = phase.id
+    session.commit()
+    return phase.id, SimpleNamespace(id=extension.id, name=extension.name)
+
+
+def milestone_request(configuration, planned, actual=None, days=0):
+    """Add or save a milestone of this configuration."""
+    request = {"name": configuration.name, "event_configuration_id": configuration.id,
+               "anticipated_date": planned.isoformat(), "number_of_days": days}
+    if actual is not None:
+        request["actual_date"] = actual.isoformat()
+    return request
+
+
+def end_request(end, actual):
+    """Record the END on this day."""
+    return {"name": end.name, "event_configuration_id": end.event_configuration_id,
+            "anticipated_date": end.anticipated_date.isoformat(), "actual_date": actual.isoformat()}
+
+
+def check(client, auth_header, session, request, event_id=None):
+    """The dry run's answer."""
+    session.expunge_all()
+    query = f"?event_id={event_id}" if event_id else ""
+    response = client.post(f"/api/v1/milestones/check-events{query}", json=request, headers=auth_header)
+    assert response.status_code == HTTPStatus.OK, response.json
+    return response.json
+
+
+def add(client, auth_header, session, phase_id, request):
+    """Add a milestone, with a push."""
+    session.expunge_all()
+    return client.post(f"/api/v1/milestones/workphases/{phase_id}/events?push_events=true",
+                       json=request, headers=auth_header)
+
+
+def save(client, auth_header, session, event_id, request, push=False):
+    """Save a milestone."""
+    session.expunge_all()
+    return client.put(f"/api/v1/milestones/events/{event_id}?push_events={str(push).lower()}",
+                      json=request, headers=auth_header)
+
+
+def record_responsibility(client, auth_header, session, phase_id, party="PROPONENT"):
+    """Record who's responsible for the phase going over its time limit."""
+    session.expunge_all()
+    response = client.post("/api/v1/overage-responsibilities", headers=auth_header, json={
+        "work_phase_id": phase_id, "responsibility": party, "work_id": session.get(WorkPhase, phase_id).work_id})
+    assert response.status_code == HTTPStatus.CREATED, response.json
+    return response.json["id"]
+
+
+def close_late(client, auth_header, session, phase_id, extension, pending_short_by=0, planned_before_end=0):
+    """Record the END late, with its responsibility and an extension awaiting approval of the days asked for, less some."""
+    end = boundary(session.get(WorkPhase, phase_id), EventPositionEnum.END)
+    end_id, planned_end, late = end.id, end.anticipated_date, end.anticipated_date + timedelta(days=DAYS_LATE)
+    request = end_request(end, late)
+    needed = check(client, auth_header, session, request, end_id)["extension_days_required"]
+    record_responsibility(client, auth_header, session, phase_id)
+    added = add(client, auth_header, session, phase_id,
+                milestone_request(extension, planned_end - timedelta(days=planned_before_end),
+                                  days=needed - pending_short_by))
+    assert (needed > 0, added.status_code) == (True, HTTPStatus.CREATED), added.json
+    remaining = check(client, auth_header, session, request, end_id)["extension_days_required"]
+    return end_id, late, added.json["id"], remaining, save(client, auth_header, session, end_id, request)
+
+
+def phase_status(client, auth_header, session, phase_id):
+    """The phase's entry in GET /works/<id>/phases."""
+    session.expunge_all()
+    work_id = session.get(WorkPhase, phase_id).work_id
+    response = client.get(f"/api/v1/works/{work_id}/phases", headers=auth_header)
+    assert response.status_code == HTTPStatus.OK, response.json
+    return next(item for item in response.json if item["work_phase"]["id"] == phase_id)

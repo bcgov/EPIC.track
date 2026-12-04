@@ -21,7 +21,6 @@ import {
   eventInputs,
   extensionDaysRequired,
   extensionForOverage,
-  extensionKinds,
   findResumptionConfiguration,
   findTimeLimitExtensionConfiguration,
   isAnticipatedDateLocked,
@@ -34,12 +33,15 @@ import {
   isUnprocessableEventError,
   kindsFor,
   milestoneToRow,
+  overageResponsibilityRequired,
   requiresActSection,
   requiresDecisionInputs,
   requiresInterruptionKind,
+  requiresOverageResponsibility,
   requiresNumberOfDays,
   showsDatePushWarning,
   takesInterruptionKind,
+  takesOverageResponsibility,
 } from "../rules";
 
 const config = (overrides: Partial<EventConfiguration> = {}) =>
@@ -141,21 +143,63 @@ describe("event rules", () => {
     expect(requiresActSection(config())).to.equal(false);
   });
 
-  it("asks for the cause of a time limit extension or suspension once it's dated", () => {
-    expect(takesInterruptionKind(timeLimitExtension)).to.equal(true);
+  it("asks for a suspension's cause once it's dated", () => {
     expect(takesInterruptionKind(suspension)).to.equal(true);
+    expect(takesInterruptionKind(timeLimitExtension)).to.equal(false);
     expect(takesInterruptionKind(extension)).to.equal(false);
-    expect(requiresInterruptionKind(timeLimitExtension, true)).to.equal(true);
-    expect(requiresInterruptionKind(timeLimitExtension, false)).to.equal(false);
+    expect(requiresInterruptionKind(suspension, true)).to.equal(true);
+    expect(requiresInterruptionKind(suspension, false)).to.equal(false);
+    expect(requiresInterruptionKind(timeLimitExtension, true)).to.equal(false);
     expect(requiresInterruptionKind(config(), true)).to.equal(false);
     // One dated before is locked, so it saves without a cause.
     const datedBefore = {
-      ...milestone(timeLimitExtension),
+      ...milestone(suspension),
+      actual_date: "2026-04-02T07:00:00.000Z",
+    } as MilestoneEvent;
+    expect(requiresInterruptionKind(suspension, true, datedBefore)).to.equal(
+      false,
+    );
+  });
+
+  it("asks for the phase's Overage Responsibility when an extension is added or dated", () => {
+    expect(takesOverageResponsibility(timeLimitExtension)).to.equal(true);
+    expect(takesOverageResponsibility(extension)).to.equal(false);
+    expect(takesOverageResponsibility(suspension)).to.equal(false);
+
+    expect(requiresOverageResponsibility(timeLimitExtension, false)).to.equal(
+      true,
+    );
+    const planned = milestone(timeLimitExtension);
+    expect(
+      requiresOverageResponsibility(timeLimitExtension, false, planned),
+    ).to.equal(false);
+    expect(
+      requiresOverageResponsibility(timeLimitExtension, true, planned),
+    ).to.equal(true);
+    const datedBefore = {
+      ...planned,
       actual_date: "2026-04-02T07:00:00.000Z",
     } as MilestoneEvent;
     expect(
-      requiresInterruptionKind(timeLimitExtension, true, datedBefore),
+      requiresOverageResponsibility(timeLimitExtension, true, datedBefore),
     ).to.equal(false);
+    expect(requiresOverageResponsibility(suspension, true)).to.equal(false);
+    expect(requiresOverageResponsibility(extension, true)).to.equal(false);
+
+    const check = {
+      phase_end_push_required: false,
+      subsequent_event_push_required: false,
+      days_pushed: 0,
+      extension_days_required: 0,
+    };
+    expect(
+      overageResponsibilityRequired({
+        ...check,
+        overage_responsibility_required: true,
+      }),
+    ).to.equal(true);
+    expect(overageResponsibilityRequired(check)).to.equal(false);
+    expect(overageResponsibilityRequired(undefined)).to.equal(false);
   });
 
   it("offers the kinds for the milestone's role", () => {
@@ -177,7 +221,6 @@ describe("event rules", () => {
       kinds[1],
     ]);
     expect(kindsFor(kinds, null)).to.deep.equal([]);
-    expect(extensionKinds(kinds)).to.deep.equal([kinds[0]]);
   });
 
   it("lets an extended_edit user change a dated milestone under v2 only", () => {
@@ -307,7 +350,6 @@ describe("event rules", () => {
         5,
         1,
         "",
-        2,
       ),
     ).to.deep.equal({
       name: "s.38 Extension of Time Limit",
@@ -317,7 +359,6 @@ describe("event rules", () => {
       number_of_days: 5,
       act_section_id: 1,
       reason: undefined,
-      interruption_kind_id: 2,
     });
   });
 
@@ -327,14 +368,13 @@ describe("event rules", () => {
       name: "s.38 Extension of Time Limit",
       role: EventRole.TIME_LIMIT_EXTENSION,
     } as any;
-    const awaiting = (plannedEnd: string, kind?: number) =>
+    const awaiting = (plannedEnd: string) =>
       extensionForOverage(
         timeLimitExtension,
         "2026-07-05T00:00:00.000Z",
         5,
         1,
         "Minister to sign",
-        kind,
         true,
         plannedEnd,
       );
@@ -347,11 +387,9 @@ describe("event rules", () => {
       number_of_days: 5,
       act_section_id: 1,
       reason: "Minister to sign",
-      interruption_kind_id: undefined,
     });
-    expect(awaiting("2026-07-09T00:00:00.000Z", 2)).to.include({
+    expect(awaiting("2026-07-09T00:00:00.000Z")).to.include({
       anticipated_date: "2026-07-05T00:00:00.000Z",
-      interruption_kind_id: 2,
     });
   });
 

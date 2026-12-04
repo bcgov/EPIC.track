@@ -63,6 +63,7 @@ export interface TrackDateCheckDto {
   days_pushed: number;
   /** Missing from an API that predates it. */
   extension_days_required?: number;
+  overage_responsibility_required?: boolean;
 }
 
 /** OutcomeConfigurationResponseSchema and ActSectionResponseSchema. */

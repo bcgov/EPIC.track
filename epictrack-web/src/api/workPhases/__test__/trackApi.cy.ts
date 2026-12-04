@@ -73,6 +73,8 @@ const trackPhaseInfo = {
   days_taken: 50,
   extension_days_needed: 6,
   pending_extension_days: 4,
+  days_over_limit: 10,
+  overage_responsibility_needed: true,
   overage_responsibility: [trackOverage],
 };
 
@@ -114,6 +116,8 @@ const phaseInfo = {
   days_taken: 50,
   extension_days_needed: 6,
   pending_extension_days: 4,
+  days_over_limit: 10,
+  overage_responsibility_needed: true,
   overage_responsibility: [overage],
 };
 
@@ -266,5 +270,29 @@ describe("Track work phases api", () => {
     cy.wait("@saveNotes")
       .its("request.body")
       .should("deep.equal", { notes: "Over by a week" });
+  });
+
+  it("sets a phase's responsibilities, adding and removing only what differs", () => {
+    cy.then(() =>
+      workPhasesApi.setOverageResponsibilities(44, 101, [
+        OverageResponsibilityEnum.PROPONENT,
+      ]),
+    );
+    cy.then(() =>
+      workPhasesApi.setOverageResponsibilities(44, 101, [
+        OverageResponsibilityEnum.EAO,
+      ]),
+    );
+
+    cy.get("@addOverage.all").should("have.length", 1);
+    cy.get("@removeOverage.all").should("have.length", 1);
+    cy.get("@addOverage").its("request.body").should("deep.equal", {
+      work_phase_id: 44,
+      responsibility: "EAO",
+      work_id: 101,
+    });
+    cy.get("@removeOverage")
+      .its("request.query")
+      .should("deep.equal", { work_id: "101" });
   });
 });
