@@ -142,23 +142,33 @@ export const findTimeLimitExtensionConfiguration = (
   configs: EventConfiguration[],
 ) => configs.find((config) => config.role === EventRole.TIME_LIMIT_EXTENSION);
 
-/** The extension covering a legislated phase's overage, dated with the END it lets close. */
+/**
+ * The extension covering a legislated phase's overage, dated with the END it lets close. One awaiting approval is
+ * undated, and planned no later than the END's planned date so it stays inside the phase.
+ */
 export const extensionForOverage = (
   config: EventConfiguration,
   endDate: string,
   days: number,
   actSectionId: number,
   reason: string,
-  interruptionKindId: number,
+  interruptionKindId?: number,
+  awaitingApproval = false,
+  plannedEndDate?: string,
 ): MilestoneEventInput => ({
   name: config.name,
   event_configuration_id: config.id,
-  anticipated_date: endDate,
-  actual_date: endDate,
+  anticipated_date:
+    awaitingApproval &&
+    plannedEndDate &&
+    Moment(plannedEndDate).isBefore(endDate)
+      ? plannedEndDate
+      : endDate,
+  actual_date: awaitingApproval ? undefined : endDate,
   number_of_days: days,
   act_section_id: actSectionId,
   reason: reason || undefined,
-  interruption_kind_id: interruptionKindId,
+  interruption_kind_id: interruptionKindId || undefined,
 });
 
 /** The milestone type a suspended phase must add next. */

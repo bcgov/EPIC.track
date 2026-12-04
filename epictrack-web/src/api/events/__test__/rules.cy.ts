@@ -321,6 +321,40 @@ describe("event rules", () => {
     });
   });
 
+  it("adds an extension awaiting approval undated, planned no later than the END", () => {
+    const timeLimitExtension = {
+      id: 7,
+      name: "s.38 Extension of Time Limit",
+      role: EventRole.TIME_LIMIT_EXTENSION,
+    } as any;
+    const awaiting = (plannedEnd: string, kind?: number) =>
+      extensionForOverage(
+        timeLimitExtension,
+        "2026-07-05T00:00:00.000Z",
+        5,
+        1,
+        "Minister to sign",
+        kind,
+        true,
+        plannedEnd,
+      );
+
+    expect(awaiting("2026-07-01T00:00:00.000Z")).to.deep.equal({
+      name: "s.38 Extension of Time Limit",
+      event_configuration_id: 7,
+      anticipated_date: "2026-07-01T00:00:00.000Z",
+      actual_date: undefined,
+      number_of_days: 5,
+      act_section_id: 1,
+      reason: "Minister to sign",
+      interruption_kind_id: undefined,
+    });
+    expect(awaiting("2026-07-09T00:00:00.000Z", 2)).to.include({
+      anticipated_date: "2026-07-05T00:00:00.000Z",
+      interruption_kind_id: 2,
+    });
+  });
+
   it("lists the decision maker positions and the report's decision category", () => {
     expect(DECISION_MAKER_POSITION_IDS).to.equal("1,2");
     expect(isDecisionCategory(EventCategory.DECISION)).to.equal(true);

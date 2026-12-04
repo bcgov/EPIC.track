@@ -795,6 +795,54 @@ describe("EventForm", () => {
       });
     });
 
+    it("adds an extension awaiting approval undated, without asking for its cause", () => {
+      cy.stub(eventsApi, "listConfigurations").resolves([
+        timeLimitExtension,
+      ] as any);
+      cy.stub(eventsApi, "create")
+        .as("create")
+        .resolves({ id: 900 } as any);
+      cy.stub(eventsApi, "get").resolves({ ...endEvent });
+      cy.stub(eventsApi, "update")
+        .as("update")
+        .resolves({ ...endEvent } as any);
+
+      mountEnd();
+      cy.get('[data-cy="overage-extension-approval"]')
+        .contains("Awaiting approval")
+        .click();
+      cy.get('[data-cy="overage-extension-summary"]').should(
+        "contain.text",
+        "awaiting approval will be added first, without a date",
+      );
+      cy.get('[data-cy="overage-act-section"] input')
+        .click({ force: true })
+        .type("Section 1{enter}", { force: true });
+      cy.contains('[role="dialog"] button', "Add extension and lock").click();
+
+      cy.get("@update").should("have.been.calledOnce");
+      cy.get("@create").then((create: any) => {
+        cy.get("@update").then((update: any) => {
+          expect(create).to.have.been.calledBefore(update);
+          const [, extension] = create.firstCall.args;
+          const [, end] = update.firstCall.args;
+          expect(extension).to.include({
+            number_of_days: 5,
+            act_section_id: 1,
+            actual_date: undefined,
+            interruption_kind_id: undefined,
+          });
+          // The END is entered after its planned date, so the extension is planned on that.
+          expect(extension.anticipated_date).to.equal(
+            "2026-03-20T00:00:00.000Z",
+          );
+          expect(String(end.actual_date)).not.to.equal(
+            extension.anticipated_date,
+          );
+        });
+      });
+    });
+
     it("adds the extension only once when the END save fails and is retried", () => {
       cy.stub(eventsApi, "listConfigurations").resolves([
         timeLimitExtension,

@@ -74,6 +74,8 @@ export interface TrackWorkPhaseInfoDto {
   is_last_phase: number | boolean;
   days_left: number;
   days_taken: number;
+  extension_days_needed: number;
+  pending_extension_days: number;
   overage_responsibility?: TrackOverageResponsibilityDto[];
 }
 

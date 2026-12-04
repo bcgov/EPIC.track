@@ -51,7 +51,25 @@ def test_an_extension_counts_once_it_has_an_actual_date():
         _extension(10), _extension(30, actual_date=None), Milestone(None, _day(3), 99)])
 
     assert phase_days(facts, TODAY) == PhaseDays(
-        time_allowed=20, extension_days=10, suspended_days=0, days_taken=25, days_left=20)
+        time_allowed=20, extension_days=10, suspended_days=0, days_taken=25, days_left=20, pending_extension_days=30)
+
+
+@pytest.mark.parametrize("pending, needed", [(0, 5), (3, 2), (5, 0), (9, 0)])
+def test_an_extension_awaiting_approval_counts_toward_closing_but_not_the_time_allowed(pending, needed):
+    """A phase 5 days over needs that many days of extension, dated or still awaiting approval."""
+    facts = PhaseFacts(start=START, end=_day(25), time_limit=10, milestones=[
+        _extension(10), _extension(pending, actual_date=None)])
+
+    days = phase_days(facts, TODAY)
+
+    assert (days.time_allowed, days.days_over, days.extension_days_needed) == (20, 5, needed)
+
+
+def test_a_phase_within_its_time_needs_no_extension():
+    """Time left over is never a negative need."""
+    days = phase_days(PhaseFacts(start=START, end=_day(5), time_limit=10), TODAY)
+
+    assert (days.days_over, days.extension_days_needed) == (-5, 0)
 
 
 def test_a_completed_suspension_pauses_the_clock():
@@ -93,7 +111,7 @@ def test_the_current_phase_counts_to_today():
 ])
 def test_a_phase_with_nothing_to_count_has_taken_no_days(facts):
     """A phase that hasn't started, or ended without dates, has all its time left."""
-    assert phase_days(facts, TODAY)[3:] == (0, 100)
+    assert phase_days(facts, TODAY)[3:5] == (0, 100)
 
 
 def test_a_completed_phase_keeps_its_time_left():
