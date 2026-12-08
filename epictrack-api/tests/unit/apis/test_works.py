@@ -208,7 +208,7 @@ def test_work_plan(client, auth_header):
             prev_start_date = datetime.fromisoformat(prev_start_date)
             assert (
                 work_phase["work_phase"]["start_date"] == (
-                    prev_start_date + timedelta(days=prev_work_phase["total_number_of_days"] + 1)
+                    prev_start_date + timedelta(days=prev_work_phase["work_phase"]["number_of_days"] + 1)
                 ).isoformat()
             )
 

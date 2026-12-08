@@ -19,7 +19,7 @@ import pytest
 from api.workplan.core import template as tpl
 from api.workplan.core.days import (
     TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION, Milestone, PhaseDays, PhaseFacts, deadline,
-    phase_days, running_suspension)
+    phase_days, running_suspension, shared_days, shared_limit)
 
 START = date(2026, 1, 1)
 TODAY = date(2026, 1, 31)
@@ -175,3 +175,97 @@ def test_a_phase_can_be_suspended_again_the_day_it_resumes():
     again = _suspension(4, _day(5))
 
     assert running_suspension([_suspension(2, _day(1)), _resumption(4, _day(5)), again]) is again
+
+
+FREE, LEGISLATED, SHARES = (False, False), (True, False), (True, True)
+
+
+@pytest.mark.parametrize("phases, index, expected", [
+    ([FREE, LEGISLATED, SHARES], 1, [1, 2]),
+    ([FREE, LEGISLATED, SHARES], 2, [1, 2]),
+    ([FREE, LEGISLATED, SHARES], 0, [0]),
+    ([FREE, LEGISLATED, LEGISLATED], 2, [2]),
+    # An incomplete application adds a development phase and a second review before the decision.
+    ([FREE, LEGISLATED, FREE, LEGISLATED, SHARES], 1, [1]),
+    ([FREE, LEGISLATED, FREE, LEGISLATED, SHARES], 4, [3, 4]),
+    ([FREE, SHARES, LEGISLATED], 1, [1]),
+    ([LEGISLATED, (False, True)], 1, [1]),
+])
+def test_a_phase_shares_the_time_limit_of_the_nearest_earlier_legislated_phase(phases, index, expected):
+    """Only a legislated phase shares, and only with a legislated phase before it."""
+    assert shared_limit(phases, index) == expected
+
+
+REVIEW_LIMIT, DECISION_LIMIT = 56, 4
+
+
+def _pair(review_taken, decision_taken, review_milestones=(), decision_milestones=(), decision_current=False):
+    """A Day Zero review and the Day One decision after it, each with the days it took."""
+    review = phase_days(PhaseFacts(start=START, end=_day(review_taken), time_limit=REVIEW_LIMIT,
+                                   milestones=list(review_milestones)), TODAY)
+    decision_start = _day(review_taken + 1)
+    decision_end = decision_start + timedelta(days=decision_taken - 1)
+    decision = phase_days(PhaseFacts(
+        start=decision_start, end=None if decision_current else decision_end, time_limit=DECISION_LIMIT,
+        day_basis=tpl.DAY_ONE, is_current=decision_current, milestones=list(decision_milestones)), decision_end)
+    return [(review, REVIEW_LIMIT), (decision, DECISION_LIMIT)]
+
+
+def test_each_phase_of_a_pair_has_what_the_shared_limit_left_it():
+    """The review may use the whole 60 days; the decision has what the review left, so only the pair can be over."""
+    pair = _pair(59, 4)
+
+    review, decision = shared_days(pair, 0), shared_days(pair, 1)
+
+    assert (review.time_allowed, review.days_taken, review.days_over_limit, review.extension_days_needed) == (
+        60, 59, -1, 0)
+    assert (decision.time_allowed, decision.days_taken, decision.days_over, decision.days_over_limit) == (1, 4, 3, 3)
+    assert decision.extension_days_needed == 3
+
+
+def test_the_split_between_the_two_phases_doesn_t_matter():
+    """A short review leaves the decision more than its own limit."""
+    pair = _pair(50, 10)
+
+    decision = shared_days(pair, 1)
+
+    assert (decision.time_allowed, decision.days_over, decision.days_over_limit) == (10, 0, 0)
+    assert decision.extension_days_needed == 0
+
+
+def test_the_first_phase_never_needs_an_extension_even_past_the_whole_limit():
+    """Its days over are known only once the pair's last phase closes."""
+    pair = _pair(70, 4)
+
+    review = shared_days(pair, 0)
+
+    assert (review.days_over, review.days_over_limit, review.extension_days_needed) == (10, 10, 0)
+
+
+def test_an_extension_in_either_phase_covers_the_pair():
+    """Dated ones add to the time allowed and awaiting ones count toward closing, wherever they are."""
+    pair = _pair(59, 4, review_milestones=[_extension(2)], decision_milestones=[_extension(1, actual_date=None)])
+
+    decision = shared_days(pair, 1)
+
+    assert (decision.time_allowed, decision.extension_days, decision.pending_extension_days) == (3, 2, 1)
+    assert (decision.days_over, decision.extension_days_needed, decision.days_over_limit) == (1, 0, 3)
+
+
+def test_the_current_phase_s_days_left_are_the_shared_limit_s():
+    """Four days into the decision after a 58-day review, the pair is two days past its shared 60."""
+    pair = _pair(58, 4, decision_current=True)
+
+    decision = shared_days(pair, 1)
+
+    assert (decision.time_allowed, decision.days_taken, decision.days_left) == (2, 4, -2)
+
+
+def test_a_skipped_second_phase_leaves_the_first_the_whole_limit():
+    """When the CEAO decides, the Decision phase is skipped, so the review has the pair's 60 days and closes them."""
+    review, _ = _pair(63, 4)[0]
+
+    days = shared_days([(review, REVIEW_LIMIT), (None, DECISION_LIMIT)], 0)
+
+    assert (days.time_allowed, days.days_over_limit, days.closes_limit) == (60, 3, True)
+    assert days.extension_days_needed == 3

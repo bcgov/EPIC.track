@@ -1,9 +1,10 @@
 """Service to manage Phase Overages Responsibility operations"""
 from api.exceptions import ResourceNotFoundError
-from api.models import db
+from api.models import WorkPhase, db
 from api.models.phase_overage_responsibility import PhaseOverageResponsibility as PhaseOverageResponsibilityModel, OverageResponsibilityEnum
 from api.utils.roles import Role as KeycloakRole, Membership
 from api.services import authorisation
+from api.workplan.shared_limits import sharing_phases
 
 
 class PhaseOverageResponsibilityService:
@@ -24,9 +25,13 @@ class PhaseOverageResponsibilityService:
 
     @classmethod
     def find_by_work_phase_id(cls, work_phase_id: int, is_deleted=False):
-        """Find responsibilities by work phase ID"""
-        items = PhaseOverageResponsibilityModel.find_by_work_phase_id(work_phase_id, is_deleted=is_deleted)
-        return items
+        """Find the responsibilities for the phase's time limit: on the phase, or on a phase sharing the limit."""
+        work_phase = db.session.get(WorkPhase, work_phase_id)
+        ids = [phase.id for phase in sharing_phases(work_phase)] if work_phase else [work_phase_id]
+        return PhaseOverageResponsibilityModel.query.filter(
+            PhaseOverageResponsibilityModel.work_phase_id.in_(ids),
+            PhaseOverageResponsibilityModel.is_deleted.is_(is_deleted),
+        ).all()
 
     @classmethod
     def create(cls, data: dict):

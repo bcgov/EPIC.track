@@ -42,12 +42,8 @@ const PhaseContainer = () => {
     currentAndFuturePhases,
     completedPhases,
     overduePhases,
-    numberOfExtensionDaysRecommended,
     isDecisionComplete,
-  } = usePhaseTimeline({
-    workPhases,
-    currentWorkPhaseId: work?.current_work_phase_id,
-  });
+  } = usePhaseTimeline({ workPhases });
 
   const handleExpand = (phaseId: number) => {
     setCachedExpandedPhase(cachedExpandedPhase === phaseId ? null : phaseId);
@@ -210,7 +206,7 @@ const PhaseContainer = () => {
           />
         </Grid>
       ))}
-      {numberOfExtensionDaysRecommended > 0 && (
+      {overduePhases.length > 0 && isDecisionComplete && work?.is_completed && (
         <Box
           sx={{
             display: "flex",
@@ -219,42 +215,23 @@ const PhaseContainer = () => {
             padding: "1rem",
           }}
         >
-          {isDecisionComplete && work?.is_completed ? (
-            <WarningBox
-              title="Date Miscalculation"
-              subTitle={
-                <>
-                  This Work was completed with a date miscalculation. Please{" "}
-                  <a
-                    href={REPORT_ISSUE_LINKS.JSM_PORTAL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    submit a Data Fix request
-                  </a>{" "}
-                  to rectify this alert.
-                </>
-              }
-              isTitleBold={true}
-            />
-          ) : (
-            <WarningBox
-              title={`You've exceeded the legislated timeline in phase${
-                overduePhases.length > 1 ? "s" : ""
-              }: ${overduePhases.map((p) => p.work_phase.name).join(", ")}.`}
-              subTitle={
-                <>
-                  You must add an <b>Extension Milestone</b> of{" "}
-                  <b>
-                    {numberOfExtensionDaysRecommended} day
-                    {numberOfExtensionDaysRecommended > 1 ? "s" : ""}
-                  </b>{" "}
-                  to complete this Work.
-                </>
-              }
-              isTitleBold={true}
-            />
-          )}
+          <WarningBox
+            title="Date Miscalculation"
+            subTitle={
+              <>
+                This Work was completed with a date miscalculation. Please{" "}
+                <a
+                  href={REPORT_ISSUE_LINKS.JSM_PORTAL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  submit a Data Fix request
+                </a>{" "}
+                to rectify this alert.
+              </>
+            }
+            isTitleBold={true}
+          />
         </Box>
       )}
     </Grid>

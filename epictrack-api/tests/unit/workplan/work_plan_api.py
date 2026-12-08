@@ -20,6 +20,7 @@ from api.models import Event, EventConfiguration, Work, WorkPhase, WorkTemplate
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.models.phase_code import PhaseVisibilityEnum
 from api.workplan.core.days import TIME_LIMIT_EXTENSION
+from api.workplan.shared_limits import sharing_phases
 from tests.utilities.helpers import prepare_work_payload
 
 WORK_START = "2024-01-01T00:00:00-08:00"
@@ -75,9 +76,10 @@ def extension_configuration(phase):
 
 
 def first_legislated_with_extension(work_phases):
-    """The first legislated phase that can take a Time Limit Extension, with its configuration."""
+    """The first legislated phase with a time limit of its own that can take a Time Limit Extension, with its configuration."""
     return next(((phase, extension_configuration(phase)) for phase in work_phases
-                 if phase.legislated and extension_configuration(phase)), None)
+                 if phase.legislated and len(sharing_phases(phase, work_phases)) == 1 and extension_configuration(phase)),
+                None)
 
 
 def under_way(client, auth_header, session, wanted=first_legislated_with_extension):

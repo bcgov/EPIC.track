@@ -53,6 +53,7 @@ class WorkPhase(BaseModelVersioned):
     day_basis = Column(Enum(DayBasis, name="day_basis_enum"), nullable=False, default=DayBasis.ONE)
     is_intake = Column(Boolean, nullable=False, default=False)
     requires_overage_responsibility = Column(Boolean, nullable=False, default=False)
+    shares_previous_time_limit = Column(Boolean, nullable=False, default=False)
 
     work = relationship("Work", foreign_keys=[work_id], lazy="select")
     phase = relationship("PhaseCode", foreign_keys=[phase_id], lazy="select")

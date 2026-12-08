@@ -38,6 +38,7 @@ const GoToIcon: FC<IconProps> = Icons["GoToIcon"];
 const ExpandIcon: FC<IconProps> = Icons["ExpandIcon"];
 const PauseIcon: FC<IconProps> = Icons["PauseIcon"];
 const IndicatorIcon: FC<IconProps> = Icons["IndicatorIcon"];
+const InfoIcon: FC<IconProps> = Icons["InfoIcon"];
 const EditIcon: FC<IconProps> = Icons["PencilEditIcon"];
 
 const summaryContentStyle: SxProps = {
@@ -135,6 +136,11 @@ const PhaseAccordion = ({
   );
   const isNextEventEndEvent =
     phase.next_milestone === phase.end_milestone?.name;
+  const sharesTimeLimitWith = phase.shares_time_limit_with ?? [];
+  const sharedTimeLimitNote =
+    sharesTimeLimitWith.length > 0 && phase.shared_time_limit != null
+      ? `Shares a ${phase.shared_time_limit}-day time limit with ${sharesTimeLimitWith.join(", ")}.`
+      : "";
 
   const isSelectedPhase = useMemo<boolean>(
     () => phase.work_phase.id === selectedWorkPhase?.work_phase.id,
@@ -334,6 +340,20 @@ const PhaseAccordion = ({
                           <PauseIcon />
                         </Box>
                       </When>
+                      {sharedTimeLimitNote && (
+                        <Tooltip title={sharedTimeLimitNote}>
+                          <Box
+                            component="span"
+                            sx={{
+                              ml: "4px",
+                              display: "flex",
+                              alignItems: "center",
+                            }}
+                          >
+                            <InfoIcon fill={Palette.neutral.main} />
+                          </Box>
+                        </Tooltip>
+                      )}
                     </Box>
                   }
                   isTitleBold={isSelectedPhase}

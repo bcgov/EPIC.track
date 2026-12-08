@@ -61,59 +61,6 @@ describe("PhaseContainer", () => {
     cy.contains("This work has no phases to be displayed").should("exist");
   });
 
-  it("shows extension warning when legislated timeline is exceeded", () => {
-    cy.mount(
-      <Router>
-        <WorkplanContext.Provider
-          value={{
-            ...initialWorkPlanContext,
-            loading: false,
-            work: {
-              id: 101,
-              title: "Test Work",
-              current_work_phase_id: undefined,
-              is_completed: false,
-            } as any,
-            workPhases: [
-              buildPhase({
-                days_taken: 13,
-                total_number_of_days: 10,
-                work_phase: {
-                  ...buildPhase().work_phase,
-                  id: 2,
-                  name: "Screening",
-                },
-              }),
-              buildPhase({
-                days_taken: 12,
-                total_number_of_days: 10,
-                work_phase: {
-                  ...buildPhase().work_phase,
-                  id: 3,
-                  name: "Referral",
-                },
-              }),
-            ] as any,
-            selectedWorkPhase: {
-              work_phase: {
-                id: 999,
-                name: "Other",
-              },
-            } as any,
-          }}
-        >
-          <PhaseContainer />
-        </WorkplanContext.Provider>
-      </Router>,
-    );
-
-    cy.contains(
-      "You've exceeded the legislated timeline in phases: Screening, Referral.",
-    ).should("exist");
-    cy.contains("Extension Milestone").should("exist");
-    cy.contains("3 days").should("exist");
-  });
-
   it("shows date miscalculation warning when decision is complete and work is completed", () => {
     cy.mount(
       <Router>
@@ -131,6 +78,7 @@ describe("PhaseContainer", () => {
               buildPhase({
                 days_taken: 11,
                 total_number_of_days: 10,
+                extension_days_needed: 1,
                 is_last_phase: true,
                 end_milestone: {
                   actual_date: "2026-03-20T00:00:00.000Z",
@@ -160,6 +108,125 @@ describe("PhaseContainer", () => {
 
     cy.contains("Date Miscalculation").should("exist");
     cy.contains("submit a Data Fix request").should("exist");
+  });
+
+  const mountPhases = (
+    workPhases: any[],
+    currentWorkPhaseId?: number,
+    isCompleted = false,
+  ) =>
+    cy.mount(
+      <Router>
+        <WorkplanContext.Provider
+          value={{
+            ...initialWorkPlanContext,
+            loading: false,
+            work: {
+              id: 101,
+              title: "Test Work",
+              current_work_phase_id: currentWorkPhaseId,
+              is_completed: isCompleted,
+            } as any,
+            workPhases,
+            selectedWorkPhase: {
+              work_phase: { id: 999, name: "Other" },
+            } as any,
+          }}
+        >
+          <PhaseContainer />
+        </WorkplanContext.Provider>
+      </Router>,
+    );
+
+  const completedPhase = (id: number, name: string, overrides?: any) =>
+    buildPhase({
+      ...overrides,
+      work_phase: { ...buildPhase().work_phase, id, name },
+    });
+
+  const lastPhase = (id: number, name: string, overrides?: any) =>
+    completedPhase(id, name, {
+      is_last_phase: true,
+      end_milestone: {
+        actual_date: "2026-03-20T00:00:00.000Z",
+        anticipated_date: "2026-03-10T00:00:00.000Z",
+        name: "Decision",
+      },
+      ...overrides,
+    });
+
+  it("leaves a running work's overages to its phase panels", () => {
+    mountPhases(
+      [
+        completedPhase(2, "Screening", {
+          days_taken: 13,
+          extension_days_needed: 3,
+        }),
+        buildPhase({
+          is_last_phase: true,
+          milestone_progress: 50,
+          days_taken: 5,
+          total_number_of_days: 2,
+          extension_days_needed: 3,
+          work_phase: {
+            ...buildPhase().work_phase,
+            id: 3,
+            name: "Notification Decision",
+            is_completed: false,
+            start_date: "2026-12-03T00:00:00.000Z",
+          },
+        }),
+      ],
+      3,
+    );
+
+    cy.contains("Notification Decision").should("exist");
+    cy.contains("to complete this Work").should("not.exist");
+    cy.contains("Date Miscalculation").should("not.exist");
+  });
+
+  it("doesn't flag a work that isn't completed, even with its decision dated", () => {
+    mountPhases([
+      completedPhase(2, "Screening", {
+        days_taken: 12,
+        extension_days_needed: 2,
+      }),
+      lastPhase(3, "Referral"),
+    ]);
+
+    cy.contains("Referral").should("exist");
+    cy.contains("Date Miscalculation").should("not.exist");
+  });
+
+  it("doesn't flag a completed work whose overage awaits an extension's approval", () => {
+    mountPhases(
+      [
+        completedPhase(2, "Screening", { days_taken: 5 }),
+        lastPhase(3, "Referral", {
+          days_taken: 12,
+          extension_days_needed: 0,
+          pending_extension_days: 2,
+        }),
+      ],
+      undefined,
+      true,
+    );
+
+    cy.contains("Referral").should("exist");
+    cy.contains("Date Miscalculation").should("not.exist");
+  });
+
+  it("flags a completed work with a phase over its time, whatever the other phases' early days", () => {
+    mountPhases(
+      [
+        completedPhase(2, "Screening", { days_taken: 5 }),
+        lastPhase(3, "Referral", { days_taken: 12, extension_days_needed: 2 }),
+      ],
+      undefined,
+      true,
+    );
+
+    cy.contains("Date Miscalculation").should("exist");
   });
 
   it("renders a current final phase that has no end milestone", () => {
