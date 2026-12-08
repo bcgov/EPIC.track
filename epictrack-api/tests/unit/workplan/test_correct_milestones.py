@@ -165,7 +165,6 @@ def test_deleting_a_dated_extension_needs_extended_edit_and_shortens_the_deadlin
     assert session.get(Event, added.json["id"]).is_deleted
 
 
-
 @pytest.mark.usefixtures("v2")
 def test_deleting_the_extension_a_closed_phase_needed_is_refused(client, auth_header, session):
     """Without it the completed legislated phase would be over its time, so the delete rolls back."""
@@ -180,6 +179,7 @@ def test_deleting_the_extension_a_closed_phase_needed_is_refused(client, auth_he
     assert "Time Limit Extension of at least" in refused.get_data(as_text=True)
     session.expire_all()
     assert not session.get(Event, extension_id).is_deleted
+
 
 def _planned_end(session, end_id):
     session.expire_all()
