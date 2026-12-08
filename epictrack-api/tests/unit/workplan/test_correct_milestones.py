@@ -22,7 +22,8 @@ from api.models import Event, EventConfiguration, WorkPhase
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.workplan import engine
 from api.workplan.shared_limits import sharing_phases
-from tests.unit.workplan.work_plan_api import boundary, events, first_work, first_work_with, phases, record_responsibility
+from tests.unit.workplan.work_plan_api import (
+    boundary, close_late, events, first_work, first_work_with, phases, record_responsibility, under_way)
 from tests.utilities.factory_scenarios import TestJwtClaims
 from tests.utilities.factory_utils import factory_auth_header
 
@@ -163,6 +164,22 @@ def test_deleting_a_dated_extension_needs_extended_edit_and_shortens_the_deadlin
     assert _planned_end(session, end_id) == planned_end.date()
     assert session.get(Event, added.json["id"]).is_deleted
 
+
+
+@pytest.mark.usefixtures("v2")
+def test_deleting_the_extension_a_closed_phase_needed_is_refused(client, auth_header, session):
+    """Without it the completed legislated phase would be over its time, so the delete rolls back."""
+    phase_id, extension = under_way(client, auth_header, session)
+    _, late, extension_id, _, closed = close_late(client, auth_header, session, phase_id, extension)
+    dated = _save(client, auth_header, session, extension_id, _fields(session.get(Event, extension_id), actual_date=late))
+
+    refused = client.delete(f"/api/v1/milestones/events/{extension_id}", headers=auth_header)
+
+    assert (closed.status_code, dated.status_code) == (HTTPStatus.OK, HTTPStatus.OK), dated.json
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert "Time Limit Extension of at least" in refused.get_data(as_text=True)
+    session.expire_all()
+    assert not session.get(Event, extension_id).is_deleted
 
 def _planned_end(session, end_id):
     session.expire_all()
