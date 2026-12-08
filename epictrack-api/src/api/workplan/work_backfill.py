@@ -23,6 +23,7 @@ migration 5f07df4f6621. A later column gets a backfill of its own.
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 import sqlalchemy as sa
@@ -33,6 +34,7 @@ from api.workplan.core import template as tpl
 from api.workplan.legacy import EMPTY_START_AT, ROLES_BY_EVENT_TYPE, UNPARSED_START_AT, anchor_from_start_at
 from api.workplan.migration_issues import Issue, replace_issues
 from api.workplan.rules import get_rule_set
+from api.workplan.sql_rows import only_works, query_rows
 
 RETIRED_TEMPLATE_ROW = "retired_template_row"
 MISSING_PARENT = "missing_parent"
@@ -84,11 +86,8 @@ def load_work_rows(
     connection, work_ids: Optional[Iterable[int]] = None
 ) -> Tuple[List[WorkRows], Dict[Tuple[int, int], VersionOne]]:
     """Return every non-deleted work, or just these, and version 1 of their templates by work type and Act."""
-    params = {} if work_ids is None else {"ids": list(work_ids)}
-    only = "" if work_ids is None else " AND w.id = ANY(:ids)"
-
-    def rows(sql, **extra):
-        return [dict(row) for row in connection.execute(sa.text(sql), {**params, **extra}).mappings()]
+    only, params = only_works(work_ids)
+    rows = partial(query_rows, connection, **params)
 
     works = {
         row["id"]: WorkRows(**row) for row in rows(
@@ -122,8 +121,7 @@ def load_work_rows(
 
 
 def _load_version_one(connection, keys) -> Dict[Tuple[int, int], VersionOne]:
-    def rows(sql, **params):
-        return [dict(row) for row in connection.execute(sa.text(sql), params).mappings()]
+    rows = partial(query_rows, connection)
 
     versions = {
         (row["work_type_id"], row["ea_act_id"]): VersionOne(id=row["id"]) for row in rows(

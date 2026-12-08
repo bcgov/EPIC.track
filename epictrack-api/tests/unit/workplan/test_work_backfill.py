@@ -111,6 +111,20 @@ def test_running_it_again_changes_nothing(client, auth_header, session):
     assert [issue for issue in before[1] if issue[2] in work_backfill.ISSUES] == [] and all(before[0])
 
 
+def test_a_backfill_of_some_works_reads_only_those(client, auth_header, session):
+    """Both loaders keep to the works asked for, and read every work when given none."""
+    first, second = (_create_work(client, auth_header, session, 1, title) for title in ("Only", "Other"))
+    connection = session.connection()
+
+    rows, _ = work_backfill.load_work_rows(connection, [first.id])
+    actions, _ = work_effects.load_work_actions(connection, [first.id])
+    every, _ = work_backfill.load_work_rows(connection)
+
+    assert [w.id for w in rows] == [first.id] and [w.id for w in actions] == [first.id]
+    assert rows[0].phases and actions[0].phases
+    assert {first.id, second.id} <= {w.id for w in every}
+
+
 def _history_rows(session, work):
     return session.execute(sa.text(
         "SELECT (SELECT count(*) FROM works_history WHERE id = :id),"
