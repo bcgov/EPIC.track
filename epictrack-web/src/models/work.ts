@@ -133,6 +133,10 @@ export interface WorkPhaseAdditionalInfo {
   days_over_limit?: number;
   /** Over its original time limit with no Overage Responsibility, as if it ended today. */
   overage_responsibility_needed?: boolean;
+  /** The other phases sharing this phase's legislated time limit. */
+  shares_time_limit_with?: string[];
+  /** The time limit the phases share, or null when the phase has its own. */
+  shared_time_limit?: number | null;
   end_milestone: EndEvent | null;
   is_last_phase: boolean;
   milestone_progress: number;

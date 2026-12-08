@@ -75,6 +75,8 @@ const trackPhaseInfo = {
   pending_extension_days: 4,
   days_over_limit: 10,
   overage_responsibility_needed: true,
+  shares_time_limit_with: ["Notification Decision"],
+  shared_time_limit: 60,
   overage_responsibility: [trackOverage],
 };
 
@@ -118,6 +120,8 @@ const phaseInfo = {
   pending_extension_days: 4,
   days_over_limit: 10,
   overage_responsibility_needed: true,
+  shares_time_limit_with: ["Notification Decision"],
+  shared_time_limit: 60,
   overage_responsibility: [overage],
 };
 

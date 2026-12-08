@@ -103,6 +103,8 @@ class Phase:  # pylint: disable=too-many-instance-attributes
     in_default_sequence: bool = True
     is_intake: bool = False
     requires_overage_responsibility: bool = False
+    # One legal time limit split over two phases: this one counts against the nearest earlier legislated phase's.
+    shares_previous_time_limit: bool = False
     events: List[Event] = field(default_factory=list)
 
 

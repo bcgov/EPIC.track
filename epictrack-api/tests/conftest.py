@@ -90,6 +90,7 @@ def db(app):  # pylint: disable=redefined-outer-name, invalid-name
         _load_templates()
         # The migration ran on an empty database, so build version 1 now, as it does where templates exist.
         load_migration("8013265c32c4_build_work_template_version_one.py").build_version_one(sess.connection())
+        load_migration("0fa5e7fdf8af_share_time_limits_across_split_phases.py").share_time_limits(sess.connection())
         sess.commit()
 
         return _db

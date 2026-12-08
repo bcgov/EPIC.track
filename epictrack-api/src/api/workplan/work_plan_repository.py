@@ -225,6 +225,7 @@ class _Writer:  # pylint: disable=too-few-public-methods
             visibility=PhaseVisibilityEnum(phase.visibility), template_phase_id=self.lineage.phases[phase.phase_code_id],
             time_limit_kind=TimeLimitKind(phase.time_limit_kind), day_basis=DayBasis(phase.day_basis),
             is_intake=phase.is_intake, requires_overage_responsibility=phase.requires_overage_responsibility,
+            shares_previous_time_limit=phase.shares_previous_time_limit and phase.time_limit_kind == tpl.LEGISLATED,
         )
         db.session.add(work_phase)
         db.session.flush()

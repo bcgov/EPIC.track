@@ -267,6 +267,13 @@ class WorkPhaseAdditionalInfoResponseSchema(Schema):
     overage_responsibility_needed = fields.Boolean(
         metadata={"description": "Whether the phase needs an Overage Responsibility to close, if it ended today"}
     )
+    shares_time_limit_with = fields.List(
+        fields.Str(), metadata={"description": "The other phases sharing the phase's legislated time limit"}
+    )
+    shared_time_limit = fields.Number(
+        allow_none=True,
+        metadata={"description": "The time limit the phases share, their limits added up, when the phase shares one"}
+    )
     overage_responsibility = fields.Nested(
         PhaseOverageResponsibilityResponseSchema(many=True),
         metadata={"description": "Responsibility for any overage in the phase"}

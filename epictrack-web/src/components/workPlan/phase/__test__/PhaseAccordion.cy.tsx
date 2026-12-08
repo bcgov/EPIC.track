@@ -300,6 +300,30 @@ describe("PhaseAccordion", () => {
     cy.contains("Enter its actual date once it's approved.").should("exist");
   });
 
+  it("says which phase shares its time limit only when its days are hovered", () => {
+    const note =
+      "Shares a 30-day time limit with Minister's Designation Decision.";
+    cy.viewport(1440, 900);
+    mountOverPhase({ legislated: true }, 0, {
+      shares_time_limit_with: ["Minister's Designation Decision"],
+      shared_time_limit: 30,
+    });
+
+    cy.contains(note).should("not.exist");
+    cy.get(`[aria-label="${note}"]`).trigger("mouseover");
+    cy.contains(note).should("be.visible");
+  });
+
+  it("says nothing of sharing for a phase with a time limit of its own", () => {
+    mountOverPhase({ legislated: true }, 0, {
+      shares_time_limit_with: [],
+      shared_time_limit: null,
+    });
+
+    cy.get('[aria-label*="time limit with"]').should("not.exist");
+    cy.contains("time limit with").should("not.exist");
+  });
+
   it("tells a non-legislated phase that requires one to add a responsibility", () => {
     mountOverPhase(
       {
