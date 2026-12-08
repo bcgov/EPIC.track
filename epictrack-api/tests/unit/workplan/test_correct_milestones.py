@@ -21,6 +21,7 @@ import pytest
 from api.models import Event, EventConfiguration, WorkPhase
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.workplan import engine
+from api.workplan.shared_limits import sharing_phases
 from tests.unit.workplan.work_plan_api import boundary, events, first_work, first_work_with, phases, record_responsibility
 from tests.utilities.factory_scenarios import TestJwtClaims
 from tests.utilities.factory_utils import factory_auth_header
@@ -117,8 +118,9 @@ def test_a_corrected_legislated_end_can_t_go_over_its_time(client, auth_header, 
 
 
 def _legislated_after_another(work_phases):
-    """The second phase, if it's legislated, and the phase before it."""
-    return next(((phase, previous) for previous, phase in zip(work_phases, work_phases[1:2]) if phase.legislated), None)
+    """The second phase, if it's legislated with a time limit of its own, and the phase before it."""
+    return next(((phase, previous) for previous, phase in zip(work_phases, work_phases[1:2])
+                 if phase.legislated and len(sharing_phases(phase, work_phases)) == 1), None)
 
 
 def _extension(phase):
@@ -128,7 +130,8 @@ def _extension(phase):
 
 
 def _second_phase_legislated_with_extension(work_phases):
-    return next(((phase, None) for phase in work_phases[1:2] if phase.legislated and _extension(phase)), None)
+    return next(((phase, None) for phase in work_phases[1:2]
+                 if phase.legislated and len(sharing_phases(phase, work_phases)) == 1 and _extension(phase)), None)
 
 
 def test_deleting_a_dated_extension_needs_extended_edit_and_shortens_the_deadline(

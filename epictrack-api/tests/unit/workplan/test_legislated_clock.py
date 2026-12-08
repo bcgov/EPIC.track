@@ -21,6 +21,7 @@ from api.models import PRIMARY_CATEGORIES, Event, EventConfiguration, Interrupti
 from api.models.event_category import EventCategoryEnum
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.workplan.core.days import TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION
+from api.workplan.shared_limits import sharing_phases
 from tests.unit.workplan.work_plan_api import boundary, events, first_work_with, record_responsibility
 from tests.utilities.factory_scenarios import TestJwtClaims
 from tests.utilities.factory_utils import factory_auth_header
@@ -40,10 +41,11 @@ def _optional(phase, wanted):
 
 
 def _legislated_with(wanted):
-    """A legislated phase with an OPTIONAL milestone `wanted` picks, the phase after it, and that milestone."""
+    """A legislated phase with its own time limit, the next phase, and its OPTIONAL milestone `wanted` picks."""
     def find(work_phases):
         for phase, after in zip(work_phases, work_phases[1:]):
-            configuration = _optional(phase, wanted) if phase.legislated else None
+            own_limit = phase.legislated and len(sharing_phases(phase, work_phases)) == 1
+            configuration = _optional(phase, wanted) if own_limit else None
             if configuration:
                 return phase, after, configuration
         return None

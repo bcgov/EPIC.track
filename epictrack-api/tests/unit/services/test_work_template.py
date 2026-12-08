@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Tests for reading work template versions."""
+from dataclasses import replace
+
 import pytest
 
 from api.exceptions import ResourceNotFoundError
@@ -19,10 +21,20 @@ from api.models import WorkTemplate
 from api.services.work_template import WorkTemplateService
 from api.workplan.legacy import build_version_from_legacy, load_legacy_sets
 from api.workplan.rules import get_rule_set
+from tests.utilities.migrations import load_migration
+
+SHARING_PHASES = load_migration("0fa5e7fdf8af_share_time_limits_across_split_phases.py").SHARING_PHASES
+
+
+def _paired(version, work_type_name):
+    """The version with the split phases paired, as migration 0fa5e7fdf8af does after version 1 is built."""
+    return replace(version, phases=[
+        replace(phase, shares_previous_time_limit=(work_type_name, phase.name) in SHARING_PHASES)
+        for phase in version.phases])
 
 
 def test_each_version_one_loads_back_as_its_legacy_rows_build_it(session):
-    """Loading a saved version gives back exactly the version the migration built and saved."""
+    """Loading a saved version gives back exactly the version the migrations built and saved."""
     sets = load_legacy_sets(session.connection())
 
     assert len(sets) == WorkTemplate.query.count()
@@ -33,7 +45,7 @@ def test_each_version_one_loads_back_as_its_legacy_rows_build_it(session):
         record, version = WorkTemplateService.find_version(template.id, 1)
 
         assert (record.version, record.based_on_version_id) == (1, None), legacy.name
-        assert version == built, legacy.name
+        assert version == _paired(built, legacy.name), legacy.name
 
 
 def test_a_version_the_template_lacks_is_not_found():

@@ -27,7 +27,7 @@ from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 import sqlalchemy as sa
 
-from api.models import Event, EventConfiguration, OutcomeConfiguration, Work, WorkPhase, db
+from api.models import Event, EventConfiguration, OutcomeConfiguration, TemplatePhase, Work, WorkPhase, db
 from api.workplan import work_effects
 from api.workplan.core import template as tpl
 from api.workplan.legacy import EMPTY_START_AT, ROLES_BY_EVENT_TYPE, UNPARSED_START_AT, anchor_from_start_at
@@ -257,8 +257,21 @@ def backfill_work(work_id: int) -> None:
         # The effects backfill decides these, from version 1 and the work's own actions.
         del row["repeatable"], row["sets_work_start"]
     _apply_updates(updates)
+    _share_time_limits(work_id)
     replace_issues(connection, [work_id], issues, ISSUES)
     backfill_work_effects(work_id)
+
+
+def _share_time_limits(work_id: int) -> None:
+    """A legislated phase with lineage shares a time limit as its template phase does; one without keeps what it has.
+
+    Not part of backfill_settings, whose migration runs before the column exists.
+    """
+    for phase in WorkPhase.query.filter(WorkPhase.work_id == work_id, WorkPhase.template_phase_id.isnot(None)):
+        template_phase = db.session.get(TemplatePhase, phase.template_phase_id)
+        shares = bool(phase.legislated) and template_phase.shares_previous_time_limit
+        if phase.shares_previous_time_limit != shares:
+            phase.shares_previous_time_limit = shares
 
 
 def backfill_work_effects(work_id: int) -> None:

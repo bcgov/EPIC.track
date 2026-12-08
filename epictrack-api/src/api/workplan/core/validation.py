@@ -49,6 +49,18 @@ def _phase_problems(version):
                 problems.append(f"{phase.name}: unknown value {value!r}")
         if phase.number_of_days < 0:
             problems.append(f"{phase.name}: number_of_days is negative")
+    return problems + _shared_limit_problems(version)
+
+
+def _shared_limit_problems(version):
+    problems, legislated_before = [], False
+    for phase in version.phases:
+        if phase.shares_previous_time_limit:
+            if phase.time_limit_kind != tpl.LEGISLATED:
+                problems.append(f"{phase.name}: only a legislated phase can share an earlier phase's time limit")
+            elif not legislated_before:
+                problems.append(f"{phase.name}: no earlier legislated phase to share a time limit with")
+        legislated_before |= phase.in_default_sequence and phase.time_limit_kind == tpl.LEGISLATED
     return problems
 
 

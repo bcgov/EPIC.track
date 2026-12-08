@@ -15,7 +15,7 @@
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from itertools import groupby
-from typing import List, NamedTuple, Optional, Tuple
+from typing import List, NamedTuple, Optional, Sequence, Tuple
 
 from . import template as tpl
 
@@ -62,6 +62,8 @@ class PhaseDays(NamedTuple):
     pending_extension_days: int = 0
     # Days taken beyond the time limit, or the planned length without one, whatever extensions allow.
     days_over_limit: int = 0
+    # False for a phase whose time limit a later phase shares: the later one closes it.
+    closes_limit: bool = True
 
     @property
     def days_over(self) -> int:
@@ -70,8 +72,8 @@ class PhaseDays(NamedTuple):
 
     @property
     def extension_days_needed(self) -> int:
-        """Days over that no extension, dated or awaiting approval, covers yet."""
-        return max(0, self.days_over - self.pending_extension_days)
+        """Days over that no extension, dated or awaiting approval, covers yet, once the phase closes its time limit."""
+        return max(0, self.days_over - self.pending_extension_days) if self.closes_limit else 0
 
 
 def phase_days(facts: PhaseFacts, today: date) -> PhaseDays:
@@ -100,6 +102,46 @@ def phase_days(facts: PhaseFacts, today: date) -> PhaseDays:
     pending = sum(m.number_of_days or 0 for m in facts.milestones if m.role == TIME_LIMIT_EXTENSION and m.actual_date is None)
     over_limit = days_taken - (facts.time_limit or facts.planned_days)
     return PhaseDays(time_allowed, extension_days, suspended_days, days_taken, days_left, pending, over_limit)
+
+
+def shared_limit(phases: Sequence[Tuple[bool, bool]], index: int) -> List[int]:
+    """The indexes of the phases sharing this phase's time limit, in order, or just its own.
+
+    Each phase is (legislated, shares_previous_time_limit). A legislated phase that shares joins the nearest earlier
+    legislated phase's limit; the phases between them don't count toward it.
+    """
+    limits, current = {}, None
+    for position, (legislated, shares) in enumerate(phases):
+        if not legislated:
+            continue
+        if not (shares and current):
+            current = []
+        current.append(position)
+        limits[position] = current
+    return limits.get(index, [index])
+
+
+def shared_days(members: Sequence[Tuple[Optional[PhaseDays], int]], index: int) -> PhaseDays:
+    """One phase's days against a time limit it shares: its own days taken, against what the limit left it.
+
+    `members` are the sharing phases in order, each with its own days and time limit. Extensions in any of them
+    count for all. A skipped phase has no days (None) but keeps its time limit in the total, and the last phase
+    not skipped closes the limit.
+    """
+    own = members[index][0]
+    counted = [days for days, _ in members if days is not None]
+    limits = sum(limit for _, limit in members)
+    extension_days = sum(days.extension_days for days in counted)
+    before = sum(days.days_taken for days, _ in members[:index] if days is not None)
+    time_allowed = limits + extension_days - before
+    return own._replace(
+        time_allowed=time_allowed,
+        extension_days=extension_days,
+        days_left=own.days_left + time_allowed - own.time_allowed,
+        pending_extension_days=sum(days.pending_extension_days for days in counted),
+        days_over_limit=before + own.days_taken - limits,
+        closes_limit=index == max(position for position, (days, _) in enumerate(members) if days is not None),
+    )
 
 
 def deadline(start: date, time_limit: int, day_basis: str, milestones: List[Milestone]) -> date:

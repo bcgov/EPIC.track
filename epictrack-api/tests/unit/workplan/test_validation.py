@@ -137,12 +137,30 @@ BROKEN = [
         )),
         "ANCHOR_EVENT its target 'Review start' is in another phase",
     ),
+    (
+        lambda v: setattr(v.phases[0], "shares_previous_time_limit", True),
+        "Intake: only a legislated phase can share an earlier phase's time limit",
+    ),
+    (
+        lambda v: setattr(v.phases[1], "shares_previous_time_limit", True),
+        "Review: no earlier legislated phase to share a time limit with",
+    ),
 ]
 
 
 def test_a_valid_version_has_no_problems():
     """The validator passes a version that follows every rule."""
     assert validate_version(_valid_version(), EAO) == []
+
+
+def test_a_legislated_phase_can_share_an_earlier_legislated_phase_s_time_limit():
+    """A decision split from its review counts against the review's limit."""
+    version = _valid_version()
+    version.phases.append(tpl.Phase(
+        phase_code_id=3, name="Decision", time_limit_kind=tpl.LEGISLATED, shares_previous_time_limit=True,
+        events=[_event("Decision start", tpl.START), _event("Decision end", tpl.END)]))
+
+    assert validate_version(version, EAO) == []
 
 
 @pytest.mark.parametrize("break_it, problem", BROKEN)

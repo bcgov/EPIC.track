@@ -63,6 +63,7 @@ from api.workplan.core.effects import PlanEffect
 from api.workplan.rules import get_rule_set
 from api.workplan.core.work_plan import WorkPlan
 from api.workplan.engine import runs_v2
+from api.workplan.shared_limits import closing_phase, sharing_phases
 from api.workplan.work_backfill import backfill_work, backfill_work_effects
 from api.workplan.work_plan_repository import NEW_MILESTONE, WorkPlanRepository
 from api.application_constants import MIN_WORK_START_DATE
@@ -265,9 +266,10 @@ class EventService:
     def _closing_refusal(cls, work_phase: WorkPhase, phase_events: List[Event], end_date: datetime) -> Optional[str]:
         """Over its time, a legislated phase needs extensions covering it (the law); over its original limit, a responsibility.
 
-        An undated extension is awaiting approval, and covers its days until it's dated.
+        An undated extension is awaiting approval, and covers its days until it's dated. A time limit shared with
+        earlier phases is checked when its last phase closes.
         """
-        days = WorkPhaseService.phase_days(work_phase, phase_events, end_date)
+        days = cls._limit_days(work_phase, phase_events, end_date)
         if days is None:
             current_app.logger.info("No start event found in the phase. Cannot calculate days taken or check overage responsibility.")
             return None
@@ -449,12 +451,12 @@ class EventService:
 
     @classmethod
     def _overages(cls, work_id: int, phase_ids) -> Dict[int, int]:
-        """Days over its time each completed phase is, by its recorded dates."""
+        """Days over its time each completed phase is, by its recorded dates; a shared limit counts on its closing phase."""
         if not phase_ids:
             return {}
         work_events = cls.find_events(work_id, None, PRIMARY_CATEGORIES)
         overages = {}
-        for phase_id in phase_ids:
+        for phase_id in {closing_phase(sharing_phases(WorkPhase.find_by_id(i))).id for i in phase_ids}:
             events = [e for e in work_events if e.event_configuration.work_phase_id == phase_id]
             end = next((e for e in events if e.event_position == EventPositionEnum.END.value and e.actual_date), None)
             if end is not None:
@@ -594,12 +596,22 @@ class EventService:
             e for e in cls.find_events(current_work_phase.work_id, None, PRIMARY_CATEGORIES)
             if e.event_configuration.work_phase_id == current_work_phase.id
         ]
-        return WorkPhaseService.phase_days(current_work_phase, current_phase_events, actual_date)
+        return cls._limit_days(current_work_phase, current_phase_events, actual_date)
 
-    @staticmethod
-    def _overage_days_if_ended(current_work_phase: WorkPhase, current_phase_events: List[Event], end_date):
+    @classmethod
+    def _limit_days(cls, work_phase: WorkPhase, phase_events: List[Event], end_date) -> Optional[PhaseDays]:
+        """The phase's days if it ended on end_date, against the time limit it may share with other phases."""
+        own = WorkPhaseService.phase_days(work_phase, phase_events, end_date)
+        sharing = sharing_phases(work_phase)
+        if own is None or len(sharing) == 1:
+            return own
+        return WorkPhaseService.shared_limit_days(
+            work_phase, own, sharing, cls.find_events(work_phase.work_id, None, PRIMARY_CATEGORIES))
+
+    @classmethod
+    def _overage_days_if_ended(cls, current_work_phase: WorkPhase, current_phase_events: List[Event], end_date):
         """Days over its time the phase would be if it ended on end_date, or None until its START has happened."""
-        days = WorkPhaseService.phase_days(current_work_phase, current_phase_events, end_date)
+        days = cls._limit_days(current_work_phase, current_phase_events, end_date)
         return None if days is None else days.days_over
 
     @classmethod
