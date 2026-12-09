@@ -20,12 +20,12 @@ import re
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Dict, List, NamedTuple, Optional, Tuple
-
-import sqlalchemy as sa
 
 from api.workplan.core import template as tpl
 from api.workplan.core.registry import RuleSet
+from api.workplan.sql_rows import query_rows
 
 # The same legacy event template gives its milestone the same key in every version built from it.
 _KEY_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "epictrack:event_templates")
@@ -84,8 +84,7 @@ def anchor_from_start_at(start_at: Optional[str], has_parent: bool) -> Tuple[str
 
 def load_legacy_sets(connection) -> List[LegacyTemplateSet]:
     """Load every work type and EA Act that has active legacy phases."""
-    def rows(sql):
-        return [dict(row) for row in connection.execute(sa.text(sql)).mappings()]
+    rows = partial(query_rows, connection)
 
     phases = rows(
         "SELECT pc.id, pc.work_type_id, pc.ea_act_id, pc.name, pc.sort_order, pc.legislated, pc.number_of_days,"

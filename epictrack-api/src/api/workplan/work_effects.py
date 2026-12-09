@@ -21,6 +21,7 @@ Prod runs the whole feature branch in one upgrade, so this reads and writes only
 migration 91a696b6de4c.
 """
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 import sqlalchemy as sa
@@ -32,6 +33,7 @@ from api.workplan.core.validation import param_problems
 from api.workplan.legacy import LegacyTemplateSet, _Builder, _group, _letters, _Source
 from api.workplan.migration_issues import Issue, replace_issues
 from api.workplan.rules import get_rule_set
+from api.workplan.sql_rows import only_works, query_rows
 
 DROPPED_ACTION = "dropped_action"
 UNRESOLVED_ACTION = "unresolved_action"
@@ -92,11 +94,8 @@ class WorkEffects(NamedTuple):
 
 def load_work_actions(connection, work_ids: Optional[Iterable[int]] = None) -> Tuple[List[WorkActions], Lookups]:
     """Return every non-deleted work's rows, or just these works', and what their actions can name."""
-    params = {} if work_ids is None else {"ids": list(work_ids)}
-    only = "" if work_ids is None else " AND w.id = ANY(:ids)"
-
-    def rows(sql):
-        return [dict(row) for row in connection.execute(sa.text(sql), params).mappings()]
+    only, params = only_works(work_ids)
+    rows = partial(query_rows, connection, **params)
 
     works = {
         row["id"]: WorkActions(**row) for row in rows(
@@ -145,8 +144,7 @@ def load_work_actions(connection, work_ids: Optional[Iterable[int]] = None) -> T
 
 
 def _load_lookups(connection) -> Lookups:
-    def rows(sql):
-        return connection.execute(sa.text(sql)).mappings()
+    rows = partial(query_rows, connection)
 
     lookups = Lookups()
     for row in rows("SELECT id, work_type_id, ea_act_id, name FROM phase_codes WHERE is_active ORDER BY id"):

@@ -14,11 +14,14 @@
 """Two phases sharing one legislated time limit: only the pair's total days count."""
 from datetime import timedelta
 from http import HTTPStatus
+from unittest.mock import patch
 
 import pytest
 
 from api.models import OutcomeConfiguration, TemplatePhase, Work, WorkPhase, WorkType
 from api.models.event_template import EventPositionEnum
+from api.services.event import EventService
+from api.services.phase_overage_responsibility_service import PhaseOverageResponsibilityService
 from api.workplan import engine
 from api.workplan.shared_limits import sharing_phases
 from tests.unit.workplan.work_plan_api import (
@@ -312,3 +315,31 @@ def test_the_migration_pairs_existing_works_and_gives_their_reviews_56_days(clie
 
     assert [(review.number_of_days, decision.shares_previous_time_limit) for _, review, decision in rows] == [
         (REVIEW_LIMIT, True), (REVIEW_LIMIT, True), (55, True)]
+
+
+def test_the_phase_screens_read_the_work_s_responsibilities_once(client, auth_header, session):
+    """Each phase of the pair lists the pair's responsibility, read once for the work."""
+    review_id, decision_id, _ = _decision_under_way(client, auth_header, session, REVIEW_LIMIT + DAYS_LATE)
+    responsibility_id = record_responsibility(client, auth_header, session, review_id)
+
+    with patch.object(PhaseOverageResponsibilityService, "find_by_work_phase_id",
+                      wraps=PhaseOverageResponsibilityService.find_by_work_phase_id) as per_phase:
+        statuses = [phase_status(client, auth_header, session, i) for i in (review_id, decision_id)]
+
+    per_phase.assert_not_called()
+    assert [[r["id"] for r in status["overage_responsibility"]] for status in statuses] == [[responsibility_id]] * 2
+    assert statuses[1]["overage_responsibility_needed"] is False
+
+
+def test_the_pair_s_closing_check_reads_the_work_s_milestones_once(client, auth_header, session):
+    """The pair's closing count reads the work's milestones once."""
+    _, decision_id, _ = _decision_under_way(client, auth_header, session, REVIEW_LIMIT + DAYS_LATE)
+    decision = session.get(WorkPhase, decision_id)
+    end, start = boundary(decision, EventPositionEnum.END), boundary(decision, EventPositionEnum.START)
+
+    with patch.object(EventService, "find_events", wraps=EventService.find_events) as reads:
+        needs = EventService._closing_needs(  # pylint: disable=protected-access
+            end, {}, start.actual_date + timedelta(days=3), decision)
+
+    assert reads.call_count == 1
+    assert needs["extension_days_required"] > 0

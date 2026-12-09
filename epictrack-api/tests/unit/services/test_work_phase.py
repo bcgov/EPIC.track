@@ -226,7 +226,7 @@ class TestFindWorkPhaseStatus:
             _milestone(EventPositionEnum.END),
         ]
         mock_milestone_info.return_value = {"current_milestone": "Start"}
-        mock_responsibility_service.find_by_work_phase_id.return_value = []
+        mock_responsibility_service.find_by_work_id.return_value = []
 
         [result] = WorkPhaseService.find_work_phase_status(10, None, [phase], MagicMock())
 
@@ -246,7 +246,7 @@ class TestFindWorkPhaseStatus:
             _milestone(EventPositionEnum.END),
         ]
         mock_milestone_info.return_value = {}
-        mock_responsibility_service.find_by_work_phase_id.return_value = []
+        mock_responsibility_service.find_by_work_id.return_value = []
 
         [result] = WorkPhaseService.find_work_phase_status(10, None, [phase], MagicMock())
 
@@ -265,7 +265,7 @@ class TestFindWorkPhaseStatus:
             _milestone(EventPositionEnum.END),
         ]
         mock_milestone_info.return_value = {}
-        mock_responsibility_service.find_by_work_phase_id.return_value = []
+        mock_responsibility_service.find_by_work_id.return_value = []
 
         [result] = WorkPhaseService.find_work_phase_status(10, None, [phase], MagicMock())
 
@@ -285,7 +285,7 @@ class TestFindWorkPhaseStatus:
             _milestone(EventPositionEnum.END, actual_date=phase.start_date + datetime.timedelta(days=60)),
         ]
         mock_milestone_info.return_value = {}
-        mock_responsibility_service.find_by_work_phase_id.return_value = []
+        mock_responsibility_service.find_by_work_id.return_value = []
 
         [result] = WorkPhaseService.find_work_phase_status(10, None, [phase], MagicMock())
 
@@ -300,7 +300,7 @@ class TestFindWorkPhaseStatus:
         """A phase with no primary-category events counts no days taken."""
         mock_filter.return_value = []
         mock_milestone_info.return_value = {}
-        mock_responsibility_service.find_by_work_phase_id.return_value = []
+        mock_responsibility_service.find_by_work_id.return_value = []
 
         [result] = WorkPhaseService.find_work_phase_status(10, None, [_current_phase(30, 5)], MagicMock())
 

@@ -33,6 +33,16 @@ class PhaseOverageResponsibilityService:
             PhaseOverageResponsibilityModel.is_deleted.is_(is_deleted),
         ).all()
 
+    @staticmethod
+    def find_by_work_id(work_id: int, is_deleted=False):
+        """Find the responsibilities on every phase of the work."""
+        return PhaseOverageResponsibilityModel.query.join(
+            WorkPhase, WorkPhase.id == PhaseOverageResponsibilityModel.work_phase_id,
+        ).filter(
+            WorkPhase.work_id == work_id,
+            PhaseOverageResponsibilityModel.is_deleted.is_(is_deleted),
+        ).order_by(PhaseOverageResponsibilityModel.id).all()
+
     @classmethod
     def create(cls, data: dict):
         """Create a new phase overage responsibility"""
