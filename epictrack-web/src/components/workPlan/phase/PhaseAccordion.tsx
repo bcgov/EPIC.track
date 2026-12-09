@@ -545,8 +545,11 @@ const PhaseAccordion = ({
                           <>
                             a <b>Time Limit Extension</b> of at least{" "}
                             {extensionDaysNeeded} day
-                            {extensionDaysNeeded !== 1 ? "s" : ""}, dated or
-                            awaiting approval,{" "}
+                            {extensionDaysNeeded !== 1 ? "s" : ""}
+                            {/* The work's last phase can't close on one awaiting approval. */}
+                            {phase.is_last_phase
+                              ? ""
+                              : ", dated or awaiting approval,"}{" "}
                             {needsResponsibilityToComplete && "and "}
                           </>
                         )}
@@ -567,6 +570,15 @@ const PhaseAccordion = ({
                 <WarningBox
                   title={`A Time Limit Extension of ${pendingExtensionDays} day${pendingExtensionDays !== 1 ? "s" : ""} is awaiting approval.`}
                   subTitle="Enter its actual date once it's approved."
+                  isTitleBold={true}
+                />
+              </Box>
+            )}
+            {!isCompleted && phase.extension_awaiting_approval && (
+              <Box sx={{ display: "flex", width: "100%", padding: "0" }}>
+                <WarningBox
+                  title="A Time Limit Extension is awaiting approval."
+                  subTitle="The work can't be completed until its actual date is entered, or it's deleted if it was refused."
                   isTitleBold={true}
                 />
               </Box>

@@ -133,6 +133,8 @@ export interface WorkPhaseAdditionalInfo {
   days_over_limit?: number;
   /** Over its original time limit with no Overage Responsibility, as if it ended today. */
   overage_responsibility_needed?: boolean;
+  /** On the work's last phase: an extension in the work awaits approval, so the work can't complete yet. */
+  extension_awaiting_approval?: boolean;
   /** The other phases sharing this phase's legislated time limit. */
   shares_time_limit_with?: string[];
   /** The time limit the phases share, or null when the phase has its own. */

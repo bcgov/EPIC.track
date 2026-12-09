@@ -77,6 +77,8 @@ class Changeset:  # pylint: disable=too-many-instance-attributes
     recounted: Set[int] = field(default_factory=set)
     current_phase_id: Optional[int] = None
     work_completed: bool = False
+    # Withdrawn or terminated, which isn't completing it.
+    ends_work_early: bool = False
     work_start: Optional[date] = None
     work_start_locked: bool = False
     # {phase id: its END's actual date} for the phases this change completes, for the overage gate
@@ -86,6 +88,11 @@ class Changeset:  # pylint: disable=too-many-instance-attributes
     asks_to_push: bool = False
     # A legislated phase's END would be planned past its deadline.
     past_deadline: bool = False
+
+    @property
+    def completes_work(self) -> bool:
+        """The change finishes the work, rather than withdrawing or terminating it."""
+        return self.work_completed and not self.ends_work_early
 
 
 def plan_change(plan: WorkPlan, request: ChangeRequest, today: date) -> Changeset:

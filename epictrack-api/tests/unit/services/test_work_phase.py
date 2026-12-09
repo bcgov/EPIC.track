@@ -210,6 +210,20 @@ def _current_phase(number_of_days, started_days_ago):
     )
 
 
+def test_only_undated_extensions_with_days_await_approval():
+    """A dated extension, an undated one with no days, and other undated milestones aren't awaiting approval."""
+    awaiting = _milestone(role="TIME_LIMIT_EXTENSION", number_of_days=5)
+    events = [
+        awaiting,
+        _milestone(role="TIME_LIMIT_EXTENSION", number_of_days=5, actual_date=datetime.datetime(2026, 1, 5)),
+        _milestone(role="TIME_LIMIT_EXTENSION", number_of_days=0),
+        _milestone(role="TIME_LIMIT_EXTENSION", number_of_days=None),
+        _milestone(role="TIME_LIMIT_SUSPENSION", number_of_days=5),
+    ]
+
+    assert WorkPhaseService.extensions_awaiting_approval(events) == [awaiting]
+
+
 class TestFindWorkPhaseStatus:
     """Tests for find_work_phase_status method."""
 

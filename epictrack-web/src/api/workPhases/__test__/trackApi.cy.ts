@@ -75,6 +75,7 @@ const trackPhaseInfo = {
   pending_extension_days: 4,
   days_over_limit: 10,
   overage_responsibility_needed: true,
+  extension_awaiting_approval: true,
   shares_time_limit_with: ["Notification Decision"],
   shared_time_limit: 60,
   overage_responsibility: [trackOverage],
@@ -120,6 +121,7 @@ const phaseInfo = {
   pending_extension_days: 4,
   days_over_limit: 10,
   overage_responsibility_needed: true,
+  extension_awaiting_approval: true,
   shares_time_limit_with: ["Notification Decision"],
   shared_time_limit: 60,
   overage_responsibility: [overage],
@@ -129,7 +131,12 @@ describe("Track work phases api", () => {
   beforeEach(() => {
     cy.intercept({ method: "GET", pathname: path("works/101/phases") }, [
       trackPhaseInfo,
-      { ...trackPhaseInfo, is_last_phase: 0, end_milestone: null },
+      {
+        ...trackPhaseInfo,
+        is_last_phase: 0,
+        end_milestone: null,
+        extension_awaiting_approval: undefined,
+      },
     ]);
     cy.intercept(
       { method: "GET", pathname: path("works/101/phase/44/additionalinfo") },
@@ -194,6 +201,7 @@ describe("Track work phases api", () => {
       expect(first).to.deep.equal(phaseInfo);
       expect(second.is_last_phase).to.equal(false);
       expect(second.end_milestone).to.equal(null);
+      expect(second.extension_awaiting_approval).to.equal(false);
     });
   });
 

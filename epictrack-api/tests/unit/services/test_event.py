@@ -444,6 +444,7 @@ class TestEventServiceUpdateEvent:
             with patch.object(Event, 'find_by_id', return_value=end_event), \
                     patch.object(WorkPhase, 'find_by_id', return_value=phase), \
                     patch.object(EventService, 'find_events', return_value=[start_event, end_event]), \
+                    patch.object(EventService, '_completes_work', return_value=False), \
                     patch('api.services.event.authorisation.check_auth', return_value=True), \
                     patch('api.services.event.PhaseOverageResponsibilityService.find_by_work_phase_id',
                           return_value=[]):
@@ -484,6 +485,7 @@ class TestEventServiceUpdateEvent:
             with patch.object(Event, 'find_by_id', return_value=end_event), \
                     patch.object(WorkPhase, 'find_by_id', return_value=phase), \
                     patch.object(EventService, 'find_events', return_value=events), \
+                    patch.object(EventService, '_completes_work', return_value=False), \
                     patch('api.services.event.authorisation.check_auth', return_value=True), \
                     patch('api.services.event.PhaseOverageResponsibilityService.find_by_work_phase_id',
                           return_value=[MagicMock()] if has_responsibility else []):
@@ -532,7 +534,8 @@ class TestEventServiceExtensionDaysRequired:
         """The same cases as the legislated END gate, which names these days in its refusal."""
         with app.app_context():
             phase, end_event, events = _legislated_phase(extension_days, suspended_days, resumed)
-            with patch.object(EventService, 'find_events', return_value=events):
+            with patch.object(EventService, 'find_events', return_value=events), \
+                    patch.object(EventService, '_completes_work', return_value=False):
                 assert EventService._closing_needs(  # pylint: disable=protected-access
                     end_event, {}, PHASE_START + timedelta(days=end_day), phase
                 )["extension_days_required"] == expected
@@ -542,7 +545,8 @@ class TestEventServiceExtensionDaysRequired:
         """An extension with no actual date is awaiting approval, and covers its days of the overage."""
         with app.app_context():
             phase, end_event, events = _legislated_phase(pending_days, 0, True, extension_dated=False)
-            with patch.object(EventService, 'find_events', return_value=events):
+            with patch.object(EventService, 'find_events', return_value=events), \
+                    patch.object(EventService, '_completes_work', return_value=False):
                 assert EventService._closing_needs(  # pylint: disable=protected-access
                     end_event, {}, PHASE_START + timedelta(days=20), phase
                 )["extension_days_required"] == expected
@@ -565,7 +569,8 @@ class TestEventServiceExtensionDaysRequired:
             phase, end_event, events = _legislated_phase(0, 0, True)
             phase.legislated = legislated
             end_event.event_position = position.value
-            with patch.object(EventService, 'find_events', return_value=events):
+            with patch.object(EventService, 'find_events', return_value=events), \
+                    patch.object(EventService, '_completes_work', return_value=False):
                 assert EventService._closing_needs(  # pylint: disable=protected-access
                     end_event, {"actual_date": old_actual}, PHASE_START + timedelta(days=20) if new_actual else None, phase
                 )["extension_days_required"] == 0

@@ -1099,6 +1099,184 @@ describe("EventForm", () => {
         });
       });
     });
+
+    it("adds only a dated extension when the END completes the work", () => {
+      cy.stub(eventsApi, "listConfigurations").resolves([
+        timeLimitExtension,
+      ] as any);
+      cy.stub(eventsApi, "create")
+        .as("create")
+        .resolves({ id: 900 } as any);
+      cy.stub(eventsApi, "get").resolves({ ...endEvent });
+      cy.stub(eventsApi, "update")
+        .as("update")
+        .resolves({ ...endEvent } as any);
+
+      mountEnd({ completes_work: true });
+
+      cy.get('[data-cy="overage-extension-summary"]').should(
+        "contain.text",
+        "will be added first.",
+      );
+      cy.get('[data-cy="overage-extension-approval"]').should("not.exist");
+      pickDialogResponsibility();
+      cy.get('[data-cy="overage-act-section"] input')
+        .click({ force: true })
+        .type("Section 1{enter}", { force: true });
+      cy.contains('[role="dialog"] button', "Add extension and lock").click();
+
+      cy.get("@update").should("have.been.calledOnce");
+      cy.get("@create").then((create: any) => {
+        cy.get("@update").then((update: any) => {
+          const [, extension] = create.firstCall.args;
+          const [, end] = update.firstCall.args;
+          expect(extension.actual_date).to.equal(String(end.actual_date));
+        });
+      });
+    });
+
+    /** A decision END where only "Revised PN Submission Required" leaves the work open. */
+    const mountDecisionEnd = () => {
+      cy.stub(staffService, "getActiveStaffByPosition").resolves({
+        status: 200,
+        data: [{ id: 1, full_name: "Decision Maker" }],
+      } as any);
+      cy.stub(eventsApi, "listOutcomes").resolves([
+        { id: 5, name: "No Further Review Required" },
+        { id: 6, name: "Revised PN Submission Required" },
+      ]);
+      cy.stub(eventsApi, "listConfigurations").resolves([
+        timeLimitExtension,
+      ] as any);
+      cy.stub(eventsApi, "checkDatePush")
+        .as("check")
+        .callsFake(async (input: any) => ({
+          phase_end_push_required: false,
+          subsequent_event_push_required: false,
+          days_pushed: 0,
+          extension_days_required: 5,
+          completes_work: String(input.outcome_id) !== "6",
+        }));
+      const decisionEnd = {
+        ...endEvent,
+        event_configuration: {
+          ...endEvent.event_configuration,
+          event_category_id: EventCategory.DECISION,
+        },
+      };
+      cy.mount(
+        <WorkplanContext.Provider
+          value={{
+            ...initialWorkPlanContext,
+            work: { id: 101, ea_act_id: 3, work_type_id: 6 } as any,
+            selectedWorkPhase: {
+              work_phase: {
+                id: 55,
+                start_date: "2026-03-01T00:00:00.000Z",
+                legislated: true,
+                is_suspended: false,
+              },
+            } as any,
+          }}
+        >
+          <EventProvider>
+            <EventForm
+              onSave={cy.stub()}
+              event={decisionEnd}
+              isFormFieldsLocked={false}
+            />
+          </EventProvider>
+        </WorkplanContext.Provider>,
+      );
+      enterActualDate();
+      cy.contains("label", /^Decision Maker/)
+        .parent()
+        .find("input")
+        .first()
+        .click({ force: true })
+        .type("Decision Maker{enter}", { force: true });
+    };
+    const pickDecision = (name: string, id: string) => {
+      cy.contains("label", /^Decision(?! Maker)/)
+        .parent()
+        .find("input")
+        .first()
+        .click({ force: true })
+        .type(`${name}{enter}`, { force: true });
+      cy.get("@check").should((check: any) => {
+        expect(String(check.lastCall.args[0].outcome_id)).to.equal(id);
+      });
+    };
+
+    it("checks again once the decision is picked, since it decides whether the work completes", () => {
+      mountDecisionEnd();
+      pickDecision("Revised PN", "6");
+
+      cy.get("#event-form").submit();
+      cy.get('[data-cy="overage-extension-approval"]').should("exist");
+    });
+
+    it("dates the extension once the decision changes to one that completes the work", () => {
+      cy.stub(eventsApi, "create")
+        .as("create")
+        .resolves({ id: 900 } as any);
+      cy.stub(eventsApi, "get").resolves({ ...endEvent });
+      cy.stub(eventsApi, "update")
+        .as("update")
+        .resolves({ ...endEvent } as any);
+
+      mountDecisionEnd();
+      pickDecision("Revised PN", "6");
+      cy.get("#event-form").submit();
+      cy.get('[data-cy="overage-extension-approval"]')
+        .contains("Awaiting approval")
+        .click();
+      cy.contains('[role="dialog"] button', "No").click();
+      pickDecision("No Further", "5");
+      cy.get("#event-form").submit();
+
+      cy.get('[data-cy="overage-extension-approval"]').should("not.exist");
+      pickDialogResponsibility();
+      cy.get('[data-cy="overage-act-section"] input')
+        .click({ force: true })
+        .type("Section 1{enter}", { force: true });
+      cy.contains('[role="dialog"] button', "Add extension and lock").click();
+
+      cy.get("@update").should("have.been.calledOnce");
+      cy.get("@create").then((create: any) => {
+        cy.get("@update").then((update: any) => {
+          const [, extension] = create.firstCall.args;
+          const [, end] = update.firstCall.args;
+          expect(extension.actual_date).to.equal(String(end.actual_date));
+        });
+      });
+    });
+
+    it("won't complete the work while an extension awaits approval", () => {
+      cy.stub(eventsApi, "listConfigurations").resolves([
+        timeLimitExtension,
+      ] as any);
+      cy.stub(eventsApi, "create").as("create");
+      cy.stub(eventsApi, "update").as("update");
+
+      mountEnd({ completes_work: true, extension_awaiting_approval: true });
+
+      cy.contains('[role="dialog"]', "Lock this Milestone?").should("exist");
+      cy.get('[data-cy="error-box-title"]').should(
+        "contain.text",
+        "The work can't be completed while a Time Limit Extension is awaiting approval.",
+      );
+      cy.get('[data-cy="overage-extension-summary"]').should("not.exist");
+      cy.get('[data-cy="overage-responsibility-for-end"]').should("not.exist");
+      cy.contains('[role="dialog"] button', "Add extension and lock").should(
+        "not.exist",
+      );
+      cy.contains('[role="dialog"] button', "Yes").should("not.exist");
+      cy.contains('[role="dialog"] button', "Go Back").click();
+
+      cy.get("@create").should("not.have.been.called");
+      cy.get("@update").should("not.have.been.called");
+    });
   });
 
   it("shows the server's message in the lock dialog when the save is rejected", () => {

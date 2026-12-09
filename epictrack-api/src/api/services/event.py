@@ -48,6 +48,7 @@ from api.models.action_configuration import ActionConfiguration
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.models.phase_code import PhaseCode, PhaseVisibilityEnum
 from api.models.project import Project
+from api.models.work import EndingWorkStateEnum
 from api.models.work_type import WorkType
 from api.schemas.response import EventResponseSchema
 from api.services.interruption_kind import InterruptionKindService
@@ -102,6 +103,10 @@ def _in_phase(events: List[Event], phase_id: int) -> List[Event]:
     return [e for e in events if e.event_configuration.work_phase_id == phase_id]
 
 
+# Withdrawn and terminated works end early rather than complete.
+COMPLETING_STATES = (EndingWorkStateEnum.COMPLETED.value, EndingWorkStateEnum.CLOSED.value)
+
+
 # The milestone roles that take an interruption kind, and what the user calls them.
 _EXTENSION = "TIME_LIMIT_EXTENSION"
 _SUSPENSION = "TIME_LIMIT_SUSPENSION"
@@ -127,11 +132,14 @@ class EventService:
         )
         if runs_v2():
             return cls._create_event_from_plan(data, current_work_phase, push_events, commit)
-        cls._check_cause(EventConfiguration.find_by_id(data.get("event_configuration_id")), data)
+        configuration = EventConfiguration.find_by_id(data.get("event_configuration_id"))
+        cls._check_cause(configuration, data)
 
         all_work_events = cls.find_events(
             current_work_phase.work_id, None, PRIMARY_CATEGORIES
         )
+        if data.get("actual_date") and cls._completes_work(configuration, current_work_phase, data.get("outcome_id")):
+            cls._check_nothing_awaits_approval(all_work_events)
         data["work_id"] = current_work_phase.work_id
         event = Event(**data)
         event.flush()
@@ -224,10 +232,13 @@ class EventService:
         if runs_v2():
             return cls._update_event_from_plan(event, data, push_events, commit)
 
-        if (event.event_position == EventPositionEnum.END.value
-                and event.actual_date is None
-                and data.get("actual_date")):
-            cls._check_phase_can_close(current_work_phase, all_work_events, data.get("actual_date"))
+        if event.actual_date is None and data.get("actual_date"):
+            completing = cls._completes_work(event.event_configuration, current_work_phase, data.get("outcome_id"))
+            if event.event_position == EventPositionEnum.END.value:
+                cls._check_phase_can_close(current_work_phase, all_work_events, data.get("actual_date"),
+                                           completing=completing)
+            elif completing:
+                cls._check_nothing_awaits_approval(all_work_events)
 
         event = event.update(data, commit=False)
 
@@ -260,20 +271,45 @@ class EventService:
 
     @classmethod
     def _check_phase_can_close(cls, work_phase: WorkPhase, work_events: List[Event], end_date: datetime,
-                               phases: Optional[List[WorkPhase]] = None) -> None:
+                               phases: Optional[List[WorkPhase]] = None, completing: bool = False) -> None:
         """Refuse an end date that the phase's overage rules don't allow."""
-        refusal = cls._closing_refusal(work_phase, work_events, end_date, phases)
+        refusal = cls._closing_refusal(work_phase, work_events, end_date, phases, completing)
         if refusal:
             raise UnprocessableEntityError(refusal)
 
     @classmethod
-    def _closing_refusal(cls, work_phase: WorkPhase, work_events: List[Event], end_date: datetime,
-                         phases: Optional[List[WorkPhase]] = None) -> Optional[str]:
+    def _check_nothing_awaits_approval(cls, work_events: List[Event]) -> None:
+        """Refuse completing the work while an extension in it awaits approval."""
+        refusal = cls._awaiting_refusal(work_events)
+        if refusal:
+            raise UnprocessableEntityError(refusal)
+
+    @staticmethod
+    def _awaiting_refusal(work_events: List[Event]) -> Optional[str]:
+        """Why the work can't complete yet, if an extension in it awaits approval."""
+        awaiting = WorkPhaseService.extensions_awaiting_approval(work_events)
+        if not awaiting:
+            return None
+        listed = ", ".join(
+            f"{e.number_of_days} day{'s' if e.number_of_days != 1 else ''} in {e.event_configuration.work_phase.name}"
+            for e in awaiting)
+        return (
+            f"The work can't be completed while a Time Limit Extension is awaiting approval ({listed}). "
+            "Enter its actual date once it's approved, or delete it if it was refused."
+        )
+
+    @classmethod
+    def _closing_refusal(  # pylint: disable=too-many-arguments
+            cls, work_phase: WorkPhase, work_events: List[Event], end_date: datetime,
+            phases: Optional[List[WorkPhase]] = None, completing: bool = False) -> Optional[str]:
         """Over its time, a legislated phase needs extensions covering it (the law); over its original limit, a responsibility.
 
-        An undated extension is awaiting approval, and covers its days until it's dated. A time limit shared with
-        earlier phases is checked when its last phase closes.
+        An undated extension awaits approval and covers its days, but the work can't complete while one does.
+        A time limit shared with earlier phases is checked when its last phase closes.
         """
+        refusal = cls._awaiting_refusal(work_events) if completing else None
+        if refusal:
+            return refusal
         days = cls._limit_days(work_phase, work_events, end_date, phases)
         if days is None:
             current_app.logger.info("No start event found in the phase. Cannot calculate days taken or check overage responsibility.")
@@ -283,8 +319,8 @@ class EventService:
             if needed > 0:
                 return (
                     "A legislated phase can't be completed over its time limit. Add a Time Limit Extension of "
-                    f"at least {needed} day{'s' if needed != 1 else ''} first, dated or awaiting approval. "
-                    "It can have the same date as the end."
+                    f"at least {needed} day{'s' if needed != 1 else ''} first"
+                    f"{'' if completing else ', dated or awaiting approval'}. It can have the same date as the end."
                 )
         if WorkPhaseService.lacks_overage_responsibility(work_phase, days):
             return (
@@ -396,7 +432,8 @@ class EventService:
         work_events, phases = cls.find_events(work_id, None, PRIMARY_CATEGORIES), limit_phases(work_id)
         for phase_id, end_date in changes.closed_phases.items():
             cls._check_phase_can_close(
-                WorkPhase.find_by_id(phase_id), work_events, datetime.combine(end_date, datetime.min.time()), phases)
+                WorkPhase.find_by_id(phase_id), work_events, datetime.combine(end_date, datetime.min.time()), phases,
+                completing=changes.completes_work)
 
     @classmethod
     def _finish_outcome(cls, event: Event, effects: List[PlanEffect], rows: List[OutcomeEffect],
@@ -534,6 +571,8 @@ class EventService:
             "days_pushed": 0,
             "extension_days_required": 0,
             "overage_responsibility_required": False,
+            "completes_work": False,
+            "extension_awaiting_approval": False,
         }
         if current_app.config["SKIP_EVENT_LOGIC"]:
             return result
@@ -570,7 +609,8 @@ class EventService:
             )
             result["subsequent_event_push_required"] = True
             result["days_pushed"] = number_of_days_to_be_pushed
-        result.update(cls._closing_needs(event_to_check, event_old_data, data.get("actual_date"), current_work_phase))
+        result.update(cls._closing_needs(
+            event_to_check, event_old_data, data.get("actual_date"), current_work_phase, data.get("outcome_id")))
         return result
 
     @classmethod
@@ -593,26 +633,26 @@ class EventService:
         }
 
     @classmethod
-    def _closing_needs(cls, event: Event, event_old_data: dict, actual_date, current_work_phase: WorkPhase) -> dict:
-        """The extension days and responsibility the phase needs before its END can take this actual date."""
-        days = cls._days_if_closing(event, event_old_data, actual_date, current_work_phase)
-        if days is None:
-            return {"extension_days_required": 0, "overage_responsibility_required": False}
-        return {
-            "extension_days_required": days.extension_days_needed if current_work_phase.legislated else 0,
-            "overage_responsibility_required": WorkPhaseService.lacks_overage_responsibility(current_work_phase, days),
-        }
-
-    @classmethod
-    def _days_if_closing(cls, event: Event, event_old_data: dict, actual_date,
-                         current_work_phase: WorkPhase) -> Optional[PhaseDays]:
-        """The phase's days if this change gives its END its first actual date, else None."""
-        if (event.event_position != EventPositionEnum.END.value
-                or (event_old_data or {}).get("actual_date")
-                or not actual_date):
-            return None
+    def _closing_needs(  # pylint: disable=too-many-arguments
+            cls, event: Event, event_old_data: dict, actual_date, current_work_phase: WorkPhase,
+            outcome_id: Optional[int] = None) -> dict:
+        """What dating this milestone for the first time needs: whether it completes the work, and an END's overage."""
+        needs = {"extension_days_required": 0, "overage_responsibility_required": False,
+                 "completes_work": False, "extension_awaiting_approval": False}
+        if (event_old_data or {}).get("actual_date") or not actual_date:
+            return needs
         work_events = cls.find_events(current_work_phase.work_id, None, PRIMARY_CATEGORIES)
-        return cls._limit_days(current_work_phase, work_events, actual_date)
+        if cls._completes_work(event.event_configuration, current_work_phase, outcome_id):
+            needs["completes_work"] = True
+            needs["extension_awaiting_approval"] = bool(WorkPhaseService.extensions_awaiting_approval(work_events))
+        if event.event_position != EventPositionEnum.END.value:
+            return needs
+        days = cls._limit_days(current_work_phase, work_events, actual_date)
+        if days is not None:
+            needs["extension_days_required"] = days.extension_days_needed if current_work_phase.legislated else 0
+            needs["overage_responsibility_required"] = WorkPhaseService.lacks_overage_responsibility(
+                current_work_phase, days)
+        return needs
 
     @staticmethod
     def _limit_days(work_phase: WorkPhase, work_events: List[Event], end_date,
@@ -1026,7 +1066,29 @@ class EventService:
         cls, current_work_phase: WorkPhase, all_work_phases: List[WorkPhase]
     ):
         """Return true if the current phase is the last phase"""
-        return all_work_phases[-1].id == current_work_phase.id
+        return bool(all_work_phases) and all_work_phases[-1].id == current_work_phase.id
+
+    @classmethod
+    def _completes_work(cls, configuration: Optional[EventConfiguration], work_phase: WorkPhase,
+                        outcome_id: Optional[int]) -> bool:
+        """Whether dating this milestone completes the work, as v2's planner finds.
+
+        Its outcome sets the work Completed or Closed, from any phase, or it's the last phase's END and its outcome
+        adds no phase. Withdrawing or terminating isn't completing it.
+        """
+        if configuration is None:
+            return False
+        actions = cls._outcome_actions(configuration.id, outcome_id)
+        if any(action.action_id == ActionEnum.SET_WORK_STATE.value
+               and (action.additional_params or {}).get("work_state") in COMPLETING_STATES for action in actions):
+            return True
+        if getattr(configuration.event_position, "value", configuration.event_position) != EventPositionEnum.END.value:
+            return False
+        phases = sorted(
+            WorkPhase.find_by_params({"work_id": work_phase.work_id, "visibility": PhaseVisibilityEnum.REGULAR.value}),
+            key=lambda phase: phase.sort_order)
+        return cls._is_last_phase(work_phase, phases) and not any(
+            action.action_id == ActionEnum.ADD_PHASE.value for action in actions)
 
     @classmethod
     def _will_action_add_a_phase(cls, event: Event, outcome_id: int = None) -> bool:
@@ -1038,34 +1100,33 @@ class EventService:
         # Actions won't run without an actual_date
         if not event.actual_date:
             return False
+        return cls._outcome_adds_a_phase(event.event_configuration_id, outcome_id)
 
+    @classmethod
+    def _outcome_adds_a_phase(cls, event_configuration_id: int, outcome_id: Optional[int] = None) -> bool:
+        """Whether the outcome, or the configuration's first if none is chosen, adds a phase."""
+        return any(action.action_id == ActionEnum.ADD_PHASE.value
+                   for action in cls._outcome_actions(event_configuration_id, outcome_id))
+
+    @staticmethod
+    def _outcome_actions(event_configuration_id: int, outcome_id: Optional[int] = None) -> List[ActionConfiguration]:
+        """The active actions of the outcome, or of the configuration's first if none is chosen."""
         if outcome_id is None:
-            outcomes = OutcomeConfigurationService.find_by_configuration_id(
-                event.event_configuration_id
-            )
+            outcomes = OutcomeConfigurationService.find_by_configuration_id(event_configuration_id)
             if not outcomes or outcomes[0] is None:
-                return
+                return []
             outcome_id = outcomes[0].id
-
-        has_add_phase_action = False
-        # Check if an ADD_PHASE action exists for this event's outcomes
-        has_add_phase_action = (
-            db.session.query(ActionConfiguration.id)
-            .join(
-                OutcomeConfiguration,
-                ActionConfiguration.outcome_configuration_id == OutcomeConfiguration.id
-            )
+        return (
+            db.session.query(ActionConfiguration)
+            .join(OutcomeConfiguration, ActionConfiguration.outcome_configuration_id == OutcomeConfiguration.id)
             .filter(
-                OutcomeConfiguration.event_configuration_id == event.event_configuration_id,
+                OutcomeConfiguration.event_configuration_id == event_configuration_id,
                 ActionConfiguration.outcome_configuration_id == outcome_id,
-                ActionConfiguration.action_id == ActionEnum.ADD_PHASE.value,
                 ActionConfiguration.is_active.is_(True),
-                ActionConfiguration.is_deleted.is_(False)
+                ActionConfiguration.is_deleted.is_(False),
             )
-            .limit(1)
-            .scalar() is not None
+            .all()
         )
-        return has_add_phase_action
 
     @classmethod
     def _validate_no_extension_required_to_complete_work( # pylint: disable=too-many-arguments
@@ -1084,7 +1145,7 @@ class EventService:
         if not event.actual_date: # event is not completed
             return True
         work_events = cls.find_events(event.work_id, None, PRIMARY_CATEGORIES)
-        refusal = cls._closing_refusal(current_work_phase, work_events, event.actual_date)
+        refusal = cls._closing_refusal(current_work_phase, work_events, event.actual_date, completing=True)
         if refusal is None:
             return True
         if throw_error:

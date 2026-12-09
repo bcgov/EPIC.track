@@ -68,6 +68,7 @@ export const toWorkPhaseAdditionalInfo = (
   pending_extension_days: dto.pending_extension_days,
   days_over_limit: dto.days_over_limit,
   overage_responsibility_needed: dto.overage_responsibility_needed,
+  extension_awaiting_approval: dto.extension_awaiting_approval ?? false,
   shares_time_limit_with: dto.shares_time_limit_with,
   shared_time_limit: dto.shared_time_limit,
   overage_responsibility: dto.overage_responsibility?.map(

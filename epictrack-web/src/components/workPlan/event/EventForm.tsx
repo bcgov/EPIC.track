@@ -50,10 +50,12 @@ import { OUTCOME_ID } from "./constants";
 import {
   DECISION_MAKER_POSITION_IDS,
   canChangeRecord,
+  completesWork,
   dateLabels,
   defaultAnticipatedDate,
   eventInputs,
   eventsApi,
+  extensionAwaitingApproval,
   extensionDaysRequired,
   extensionForOverage,
   findResumptionConfiguration,
@@ -118,6 +120,8 @@ interface NumberOfDaysChangeProps {
   actualDate?: string | undefined;
 }
 const InfoIcon: React.FC<IconProps> = Icons["InfoIcon"];
+const AWAITING_APPROVAL_BLOCKS_COMPLETION =
+  "The work can't be completed while a Time Limit Extension is awaiting approval. Enter its actual date once it's approved, or delete it if it was refused.";
 const EventForm = ({
   onSave = () => {
     return;
@@ -296,6 +300,17 @@ const EventForm = ({
   // The lock dialog asks for it with the extension an END needs, or alone.
   const asksForResponsibility = extensionDays > 0 || responsibilityNeeded;
 
+  const closesWork = useMemo(
+    () => completesWork(dateCheckStatus),
+    [dateCheckStatus],
+  );
+  const lockDialogMessage =
+    lockDialogError ||
+    (extensionAwaitingApproval(dateCheckStatus)
+      ? AWAITING_APPROVAL_BLOCKS_COMPLETION
+      : "");
+  const addsAwaitingExtension = overageAwaitingApproval && !closesWork;
+
   const getDecisionMakers = useCallback(async () => {
     const result = await staffService.getActiveStaffByPosition(
       DECISION_MAKER_POSITION_IDS,
@@ -410,6 +425,7 @@ const EventForm = ({
     reset,
     getValues,
     setValue,
+    watch,
   } = methods;
 
   useEffect(() => {
@@ -519,6 +535,14 @@ const EventForm = ({
     } catch (e) {}
   }, [event?.id, getValues]);
 
+  const outcomeId = watch(OUTCOME_ID);
+  // The outcome, picked after the actual date, decides whether the END completes the work.
+  useEffect(() => {
+    if (outcomeId && !event?.actual_date && getValues("actual_date")) {
+      eventDateCheck();
+    }
+  }, [outcomeId, event?.actual_date, eventDateCheck, getValues]);
+
   /**
    * Check if it is required to show the Lock confirmation
    * @param submittedData Submitted event data from the form
@@ -627,7 +651,7 @@ const EventForm = ({
         extensionDays,
         Number(overageActSectionId),
         overageReason,
-        overageAwaitingApproval,
+        addsAwaitingExtension,
         String(end.anticipated_date),
       ),
       true,
@@ -1034,21 +1058,21 @@ const EventForm = ({
         <TrackDialog
           open={showEventLockDialog}
           dialogTitle={
-            extensionDays > 0
+            extensionDays > 0 && !lockDialogMessage
               ? "Add the extension and lock this Milestone?"
               : "Lock this Milestone?"
           }
           dialogContentText="Entering an actual date will lock this Milestone. Once locked, you will only be able to edit the description and notes field."
           disableEscapeKeyDown
           fullWidth
-          isOkRequired={!lockDialogError}
+          isOkRequired={!lockDialogMessage}
           okButtonText={extensionDays > 0 ? "Add extension and lock" : "Yes"}
           saveButtonProps={{
             disabled:
               (extensionDays > 0 && !overageActSectionId) ||
               (asksForResponsibility && overageResponsibilities.length === 0),
           }}
-          cancelButtonText={lockDialogError ? "Go Back" : "No"}
+          cancelButtonText={lockDialogMessage ? "Go Back" : "No"}
           onOk={() => handleSaveEvent(undefined, pushEvents, true)}
           onCancel={() => {
             setShowEventLockDialog(false);
@@ -1056,7 +1080,7 @@ const EventForm = ({
           }}
           isActionsRequired
         >
-          {extensionDays > 0 && (
+          {extensionDays > 0 && !lockDialogMessage && (
             <ExtensionForOverageInput
               days={extensionDays}
               endDate={getValues("actual_date") ?? undefined}
@@ -1067,30 +1091,33 @@ const EventForm = ({
               onResponsibilitiesChange={setOverageResponsibilities}
               reason={overageReason}
               onReasonChange={setOverageReason}
-              awaitingApproval={overageAwaitingApproval}
+              awaitingApproval={addsAwaitingExtension}
               onAwaitingApprovalChange={setOverageAwaitingApproval}
+              allowAwaitingApproval={!closesWork}
             />
           )}
-          {extensionDays === 0 && responsibilityNeeded && (
-            <Grid
-              container
-              direction="column"
-              gap={1}
-              sx={{ mt: 2 }}
-              data-cy="overage-responsibility-for-end"
-            >
-              <ETParagraph>
-                This phase would end over its original time limit. Select who's
-                responsible for the overage.
-              </ETParagraph>
-              <ETFormLabel required>Overage Responsibility</ETFormLabel>
-              <OverageResponsibilitySelect
-                value={overageResponsibilities}
-                onChange={setOverageResponsibilities}
-              />
-            </Grid>
-          )}
-          {lockDialogError && (
+          {extensionDays === 0 &&
+            responsibilityNeeded &&
+            !lockDialogMessage && (
+              <Grid
+                container
+                direction="column"
+                gap={1}
+                sx={{ mt: 2 }}
+                data-cy="overage-responsibility-for-end"
+              >
+                <ETParagraph>
+                  This phase would end over its original time limit. Select
+                  who's responsible for the overage.
+                </ETParagraph>
+                <ETFormLabel required>Overage Responsibility</ETFormLabel>
+                <OverageResponsibilitySelect
+                  value={overageResponsibilities}
+                  onChange={setOverageResponsibilities}
+                />
+              </Grid>
+            )}
+          {lockDialogMessage && (
             <Grid
               sx={{
                 backgroundColor: Palette.error.bg.light,
@@ -1125,7 +1152,7 @@ const EventForm = ({
                       fontSize: "1rem",
                     }}
                   >
-                    {lockDialogError}
+                    {lockDialogMessage}
                   </ETHeading4>
                 </Box>
               </Grid>
