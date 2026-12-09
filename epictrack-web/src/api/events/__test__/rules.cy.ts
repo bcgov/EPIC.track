@@ -16,9 +16,11 @@ import {
   canChangeRecord,
   canDeleteRow,
   compareEventRows,
+  completesWork,
   dateLabels,
   defaultAnticipatedDate,
   eventInputs,
+  extensionAwaitingApproval,
   extensionDaysRequired,
   extensionForOverage,
   findResumptionConfiguration,
@@ -200,6 +202,26 @@ describe("event rules", () => {
     ).to.equal(true);
     expect(overageResponsibilityRequired(check)).to.equal(false);
     expect(overageResponsibilityRequired(undefined)).to.equal(false);
+  });
+
+  it("reads whether the END completes the work, and whether an extension holds it up", () => {
+    const check = {
+      phase_end_push_required: false,
+      subsequent_event_push_required: false,
+      days_pushed: 0,
+      extension_days_required: 0,
+    };
+    expect(completesWork({ ...check, completes_work: true })).to.equal(true);
+    expect(completesWork(check)).to.equal(false);
+    expect(completesWork(undefined)).to.equal(false);
+    expect(
+      extensionAwaitingApproval({
+        ...check,
+        extension_awaiting_approval: true,
+      }),
+    ).to.equal(true);
+    expect(extensionAwaitingApproval(check)).to.equal(false);
+    expect(extensionAwaitingApproval(undefined)).to.equal(false);
   });
 
   it("offers the kinds for the milestone's role", () => {

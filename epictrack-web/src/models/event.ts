@@ -143,6 +143,10 @@ export interface MilestoneEventDateCheck {
   extension_days_required: number;
   /** Whether the phase needs an Overage Responsibility before the END can be saved. */
   overage_responsibility_required?: boolean;
+  /** Whether this END date would complete the work. */
+  completes_work?: boolean;
+  /** An extension in the work awaits approval, so the END that completes the work can't be saved yet. */
+  extension_awaiting_approval?: boolean;
 }
 
 export enum EventPosition {

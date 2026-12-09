@@ -271,6 +271,37 @@ describe("PhaseAccordion", () => {
     cy.contains("Time Limit Extension").should("not.exist");
   });
 
+  it("asks the work's last phase for an extension without offering one awaiting approval", () => {
+    mountOverPhase({ legislated: true }, 4, { is_last_phase: true });
+
+    cy.contains(
+      "You must add a Time Limit Extension of at least 4 days before you can complete this phase.",
+    ).should("exist");
+    cy.contains("awaiting approval").should("not.exist");
+  });
+
+  it("tells an open last phase that an extension awaiting approval holds up the work", () => {
+    mountOverPhase({ legislated: true }, 0, {
+      is_last_phase: true,
+      extension_awaiting_approval: true,
+    });
+
+    cy.contains("A Time Limit Extension is awaiting approval.").should("exist");
+    cy.contains(
+      "The work can't be completed until its actual date is entered, or it's deleted if it was refused.",
+    ).should("exist");
+  });
+
+  it("doesn't hold up a completed phase for an extension awaiting approval", () => {
+    mountOverPhase({ legislated: true, is_completed: true }, 0, {
+      is_last_phase: true,
+      extension_awaiting_approval: true,
+    });
+
+    cy.contains("Readiness").should("exist");
+    cy.contains("The work can't be completed").should("not.exist");
+  });
+
   it("tells a completed phase that its extension is awaiting approval", () => {
     cy.mount(
       <WorkplanContext.Provider

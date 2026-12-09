@@ -162,6 +162,8 @@ describe("Track events api", () => {
         days_pushed: 3,
         extension_days_required: 2,
         overage_responsibility_required: true,
+        completes_work: true,
+        extension_awaiting_approval: true,
       },
     ).as("check");
     cy.intercept(
@@ -283,6 +285,8 @@ describe("Track events api", () => {
         days_pushed: 3,
         extension_days_required: 2,
         overage_responsibility_required: true,
+        completes_work: true,
+        extension_awaiting_approval: true,
       },
     );
     cy.wait("@check").then(({ request }) => {
@@ -297,6 +301,21 @@ describe("Track events api", () => {
     });
     cy.then(() => eventsApi.checkDatePush(formValues));
     cy.wait("@check").its("request.query").should("deep.equal", {});
+  });
+
+  it("reads a date check without the completion fields as not completing the work", () => {
+    cy.intercept(
+      { method: "POST", pathname: path("milestones/check-events") },
+      {
+        phase_end_push_required: false,
+        subsequent_event_push_required: false,
+        days_pushed: 0,
+      },
+    );
+    cy.then(() => eventsApi.checkDatePush(formValues, 77)).should(
+      "deep.include",
+      { completes_work: false, extension_awaiting_approval: false },
+    );
   });
 
   it("deletes a milestone", () => {

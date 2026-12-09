@@ -238,6 +238,14 @@ export const overageResponsibilityRequired = (
   dateCheck: MilestoneEventDateCheck | undefined,
 ) => Boolean(dateCheck?.overage_responsibility_required);
 
+/** An END that completes the work can't wait on an extension's approval. */
+export const completesWork = (dateCheck: MilestoneEventDateCheck | undefined) =>
+  Boolean(dateCheck?.completes_work);
+
+export const extensionAwaitingApproval = (
+  dateCheck: MilestoneEventDateCheck | undefined,
+) => Boolean(dateCheck?.extension_awaiting_approval);
+
 /** Extensions push later events without asking. */
 export const isPushPreconfirmed = (event: MilestoneEvent | undefined) =>
   isExtension(event?.event_configuration);

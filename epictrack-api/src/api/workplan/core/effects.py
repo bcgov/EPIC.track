@@ -78,6 +78,7 @@ class OutcomeEffects:  # pylint: disable=too-many-instance-attributes,too-few-pu
         self.occurrence_of: Dict[Key, int] = {}
         # Phases this change completes and then skips still pass the overage rules: {phase id: its END's date}
         self.closed_then_skipped: Dict[Key, object] = {}
+        self.ends_work_early = False
 
     def _apply_effects(self):
         handlers = {
@@ -100,6 +101,7 @@ class OutcomeEffects:  # pylint: disable=too-many-instance-attributes,too-few-pu
         result.skipped_phases, result.positions, result.anchors = self.skipped_phases, self.positions, self.anchors
         result.added_phases, result.occurrences = self.added_phases, self.occurrences
         result.closed_phases.update(self.closed_then_skipped)
+        result.ends_work_early = self.ends_work_early
 
     def _effect_targets(self, effect: PlanEffect) -> List[PlanMilestone]:
         """The target configuration's milestones, the occurrences this outcome added included."""
@@ -111,6 +113,7 @@ class OutcomeEffects:  # pylint: disable=too-many-instance-attributes,too-few-pu
 
     def _set_work_state(self, effect: PlanEffect):
         if effect.params.get("work_state") in PHASE_ENDING_STATES:
+            self.ends_work_early = True
             self._end_phase_here(PlanEffect(END_PHASE_HERE))
 
     def _set_work_start(self, effect: PlanEffect):

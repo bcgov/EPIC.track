@@ -64,6 +64,8 @@ export interface TrackDateCheckDto {
   /** Missing from an API that predates it. */
   extension_days_required?: number;
   overage_responsibility_required?: boolean;
+  completes_work?: boolean;
+  extension_awaiting_approval?: boolean;
 }
 
 /** OutcomeConfigurationResponseSchema and ActSectionResponseSchema. */

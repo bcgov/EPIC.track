@@ -267,6 +267,10 @@ class WorkPhaseAdditionalInfoResponseSchema(Schema):
     overage_responsibility_needed = fields.Boolean(
         metadata={"description": "Whether the phase needs an Overage Responsibility to close, if it ended today"}
     )
+    extension_awaiting_approval = fields.Boolean(
+        metadata={"description": "On the work's last phase, whether a Time Limit Extension in the work still awaits "
+                                 "approval, which stops the work completing"}
+    )
     shares_time_limit_with = fields.List(
         fields.Str(), metadata={"description": "The other phases sharing the phase's legislated time limit"}
     )

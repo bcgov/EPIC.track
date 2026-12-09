@@ -60,3 +60,12 @@ class EventDateChangePosibilityCheckResponseSchema(Schema):
     overage_responsibility_required = fields.Boolean(
         metadata={"description": "Whether the phase needs an Overage Responsibility before this END date can be saved"}
     )
+
+    completes_work = fields.Boolean(
+        metadata={"description": "Whether this END date would complete the work"}
+    )
+
+    extension_awaiting_approval = fields.Boolean(
+        metadata={"description": "Whether a Time Limit Extension in the work awaits approval, so the END that "
+                                 "completes the work can't be saved yet"}
+    )

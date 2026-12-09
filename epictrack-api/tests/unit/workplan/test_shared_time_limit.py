@@ -96,20 +96,21 @@ def test_the_pair_s_last_phase_needs_the_pair_s_days_over_covered(client, auth_h
     needed = check(client, auth_header, session, request, end_id)["extension_days_required"]
     refused = save(client, auth_header, session, end_id, request)
     record_responsibility(client, auth_header, session, decision_id)
-    added = add(client, auth_header, session, review_id, milestone_request(review_extension, review_end, days=needed))
+    added = add(client, auth_header, session, review_id,
+                milestone_request(review_extension, review_end, review_end, days=needed))
     after = check(client, auth_header, session, request, end_id)
     recorded = save(client, auth_header, session, end_id, request)
 
     assert needed == REVIEW_LIMIT + DAYS_LATE + _decision_days(phase_engine, 3) - SHARED_LIMIT
     assert refused.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-    assert f"at least {needed} days" in refused.get_data(as_text=True)
+    assert f"at least {needed} days first. " in refused.get_data(as_text=True)
     assert added.status_code == HTTPStatus.CREATED, added.json
     assert (after["extension_days_required"], after["overage_responsibility_required"]) == (0, False)
     assert recorded.status_code == HTTPStatus.OK, recorded.json
     session.expire_all()
     assert session.get(WorkPhase, decision_id).is_completed
     assert [phase_status(client, auth_header, session, i)["pending_extension_days"] for i in (review_id, decision_id)] == [
-        needed, 0]
+        0, 0]
 
 
 def test_a_pair_within_its_shared_limit_closes_however_the_days_split(client, auth_header, session, phase_engine):
@@ -157,7 +158,7 @@ def test_the_pair_has_one_overage_responsibility(client, auth_header, session, p
     listed = client.get(f"/api/v1/works/work-phases/{decision_id}/overage-responsibilities", headers=auth_header)
     added = add(client, auth_header, session, decision_id,
                 milestone_request(extension_configuration(session.get(WorkPhase, decision_id)), planned_end,
-                                  days=needed))
+                                  planned_end, days=needed))
     dry_run = check(client, auth_header, session, request, end_id)
     recorded = save(client, auth_header, session, end_id, request)
 

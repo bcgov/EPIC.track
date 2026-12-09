@@ -17,11 +17,12 @@ from http import HTTPStatus
 
 import pytest
 
-from api.models import Event, Work, WorkPhase
+from api.models import Event, EventConfiguration, OutcomeConfiguration, Work, WorkPhase
 from api.models.event_template import EventPositionEnum
+from api.models.work import WorkStateEnum
 from tests.unit.workplan.work_plan_api import (
-    DAYS_LATE, add, boundary, check, close_late, extension_configuration, milestone_request, phase_status,
-    record_responsibility, save, under_way)
+    DAYS_LATE, add, boundary, check, close_late, create_work, end_request, extension_configuration, milestone_request,
+    phase_status, phases, record_responsibility, save, under_way)
 
 
 def _last_legislated_with_extension(work_phases):
@@ -102,16 +103,116 @@ def test_an_extension_approved_after_the_phase_ended_moves_nothing(
     assert session.get(Event, end_id).actual_date.date() == late.date()
 
 
-def test_the_last_phase_closes_the_work_with_an_extension_awaiting_approval(
-        client, auth_header, session, phase_engine):
-    """The work's last phase needs only its own days over covered, not every legislated phase's netted together."""
+def test_the_work_can_t_complete_until_its_extension_is_approved(client, auth_header, session, phase_engine):
+    """Over its time, the END that completes the work is refused while the extension awaits approval, and saves once it's dated."""
     phase_id, extension = under_way(client, auth_header, session, _last_legislated_with_extension)
+    end_id, late, pending_id, remaining, refused = close_late(client, auth_header, session, phase_id, extension)
+    dry_run = check(client, auth_header, session, end_request(boundary(session.get(WorkPhase, phase_id),
+                                                                       EventPositionEnum.END), late), end_id)
+    left_open = session.get(Event, end_id).actual_date is None and not session.get(WorkPhase, phase_id).is_completed
+    pending = session.get(Event, pending_id)
+    approved_on, days = pending.anticipated_date, pending.number_of_days
 
-    _, _, _, remaining, recorded = close_late(client, auth_header, session, phase_id, extension)
+    approved = save(client, auth_header, session, pending_id, milestone_request(extension, approved_on, approved_on, days))
+    recorded = save(client, auth_header, session, end_id,
+                    end_request(boundary(session.get(WorkPhase, phase_id), EventPositionEnum.END), late))
 
-    assert (remaining, recorded.status_code) == (0, HTTPStatus.OK), recorded.json
+    assert (remaining, refused.status_code) == (0, HTTPStatus.UNPROCESSABLE_ENTITY)
+    assert "awaiting approval" in refused.get_data(as_text=True)
+    assert (dry_run["completes_work"], dry_run["extension_awaiting_approval"]) == (True, True)
+    assert left_open
+    assert approved.status_code == HTTPStatus.OK, approved.json
+    assert recorded.status_code == HTTPStatus.OK, recorded.json
     session.expire_all()
     assert session.get(WorkPhase, phase_id).is_completed
+
+
+@pytest.mark.parametrize("resolved_by", ["dating it", "deleting it"])
+def test_an_extension_awaiting_approval_in_any_phase_holds_up_the_work(
+        client, auth_header, session, phase_engine, resolved_by):
+    """Even on time, the work's last END waits for an earlier phase's extension to be dated, or deleted if refused."""
+    phase_id, _ = under_way(client, auth_header, session, _last_legislated_with_extension)
+    last = session.get(WorkPhase, phase_id)
+    earlier = next(p for p in reversed(phases(last.work)) if p.sort_order < last.sort_order and extension_configuration(p))
+    earlier_id, earlier_name, earlier_extension = earlier.id, earlier.name, extension_configuration(earlier)
+    started = boundary(earlier, EventPositionEnum.START).actual_date
+    record_responsibility(client, auth_header, session, earlier_id)
+    pending = add(client, auth_header, session, earlier_id, milestone_request(earlier_extension, started, days=5))
+    assert pending.status_code == HTTPStatus.CREATED, pending.json
+    end = boundary(session.get(WorkPhase, phase_id), EventPositionEnum.END)
+    end_id, request = end.id, end_request(end, end.anticipated_date)
+
+    dry_run = check(client, auth_header, session, request, end_id)
+    refused = save(client, auth_header, session, end_id, request)
+    statuses = [phase_status(client, auth_header, session, i)["extension_awaiting_approval"] for i in (phase_id, earlier_id)]
+    if resolved_by == "dating it":
+        resolved = save(client, auth_header, session, pending.json["id"],
+                        milestone_request(earlier_extension, started, started, 5))
+    else:
+        session.expunge_all()
+        resolved = client.delete(f"/api/v1/milestones/events/{pending.json['id']}", headers=auth_header)
+    recorded = save(client, auth_header, session, end_id, request)
+
+    assert (dry_run["extension_days_required"], dry_run["extension_awaiting_approval"]) == (0, True)
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert f"5 days in {earlier_name}" in refused.get_data(as_text=True)
+    assert statuses == [True, False]
+    assert resolved.status_code == HTTPStatus.OK, resolved.json
+    assert recorded.status_code == HTTPStatus.OK, recorded.json
+
+
+def _last_phase_with_outcome(name):
+    def wanted(work_phases):
+        last = work_phases[-1]
+        end = boundary(last, EventPositionEnum.END)
+        outcome = OutcomeConfiguration.query.filter_by(event_configuration_id=end.event_configuration_id, name=name).first()
+        return (last, extension_configuration(last)) if outcome and extension_configuration(last) else None
+    return wanted
+
+
+@pytest.mark.parametrize("outcome, completes", [
+    ("No Further Review Required", True), ("Revised PN Submission Required", False)])
+def test_only_an_end_that_completes_the_work_waits_for_approval(
+        client, auth_header, session, phase_engine, outcome, completes):
+    """An outcome that adds phases carries the work on, so its extension can still be awaiting approval."""
+    phase_id, extension = under_way(client, auth_header, session, _last_phase_with_outcome(outcome))
+    planned_end = boundary(session.get(WorkPhase, phase_id), EventPositionEnum.END).anticipated_date
+    record_responsibility(client, auth_header, session, phase_id)
+    pending = add(client, auth_header, session, phase_id, milestone_request(extension, planned_end, days=5))
+    assert pending.status_code == HTTPStatus.CREATED, pending.json
+    end = boundary(session.get(WorkPhase, phase_id), EventPositionEnum.END)
+    chosen = OutcomeConfiguration.query.filter_by(event_configuration_id=end.event_configuration_id, name=outcome).one()
+    end_id, request = end.id, {**end_request(end, end.anticipated_date), "outcome_id": chosen.id}
+
+    dry_run = check(client, auth_header, session, request, end_id)
+    saved = save(client, auth_header, session, end_id, request)
+
+    assert (dry_run["completes_work"], dry_run["extension_awaiting_approval"]) == (completes, completes)
+    assert saved.status_code == (HTTPStatus.UNPROCESSABLE_ENTITY if completes else HTTPStatus.OK), saved.json
+
+
+@pytest.mark.usefixtures("v2")
+def test_withdrawing_isn_t_held_up_by_an_extension_awaiting_approval(client, auth_header, session):
+    """A withdrawn work ends however its extensions stand: only completing it waits for their approval."""
+    work = create_work(client, auth_header, session, 1, "Withdrawn while awaiting approval")
+    first, review = phases(work)[:2]
+    withdrawn = EventConfiguration.query.filter_by(
+        work_phase_id=first.id, name="Project Notification Withdrawn", is_active=True).one()
+    outcome = OutcomeConfiguration.query.filter_by(
+        event_configuration_id=withdrawn.id, name="PN Submission Withdrawn").one()
+    review_id, review_start = review.id, boundary(review, EventPositionEnum.START).anticipated_date
+    day = boundary(first, EventPositionEnum.START).anticipated_date + timedelta(days=1)
+    work_id, request = work.id, {**milestone_request(withdrawn, day, day), "outcome_id": outcome.id}
+    record_responsibility(client, auth_header, session, review_id)
+    pending = add(client, auth_header, session, review_id,
+                  milestone_request(extension_configuration(session.get(WorkPhase, review_id)), review_start, days=5))
+    assert pending.status_code == HTTPStatus.CREATED, pending.json
+
+    added = add(client, auth_header, session, withdrawn.work_phase_id, request)
+
+    assert added.status_code == HTTPStatus.CREATED, added.json
+    session.expire_all()
+    assert session.get(Work, work_id).work_state == WorkStateEnum.WITHDRAWN
 
 
 @pytest.mark.parametrize("decision", ["refused", "fewer days"])

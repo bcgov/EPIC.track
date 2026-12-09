@@ -40,6 +40,8 @@ interface ExtensionForOverageInputProps {
   onReasonChange: (reason: string) => void;
   awaitingApproval: boolean;
   onAwaitingApprovalChange: (awaitingApproval: boolean) => void;
+  /** False when the END completes the work, which can't wait on the approval. */
+  allowAwaitingApproval?: boolean;
 }
 
 /** The Time Limit Extension a legislated END needs, added in the same step as the END, dated or awaiting approval. */
@@ -55,6 +57,7 @@ const ExtensionForOverageInput = ({
   onReasonChange,
   awaitingApproval,
   onAwaitingApprovalChange,
+  allowAwaitingApproval = true,
 }: ExtensionForOverageInputProps) => {
   const [actSections, setActSections] = useState<ListType[]>([]);
 
@@ -77,24 +80,26 @@ const ExtensionForOverageInput = ({
           ? `A ${days}-day extension awaiting approval will be added first, without a date. Enter its actual date once it's approved.`
           : `A ${days}-day extension dated ${endDay} will be added first.`}
       </ETParagraph>
-      <RadioGroup
-        data-cy="overage-extension-approval"
-        value={awaitingApproval ? "awaiting" : "approved"}
-        onChange={(e) =>
-          onAwaitingApprovalChange(e.target.value === "awaiting")
-        }
-      >
-        <FormControlLabel
-          value="approved"
-          control={<Radio />}
-          label={`Approved: dated ${endDay}`}
-        />
-        <FormControlLabel
-          value="awaiting"
-          control={<Radio />}
-          label="Awaiting approval: add it without a date"
-        />
-      </RadioGroup>
+      {allowAwaitingApproval && (
+        <RadioGroup
+          data-cy="overage-extension-approval"
+          value={awaitingApproval ? "awaiting" : "approved"}
+          onChange={(e) =>
+            onAwaitingApprovalChange(e.target.value === "awaiting")
+          }
+        >
+          <FormControlLabel
+            value="approved"
+            control={<Radio />}
+            label={`Approved: dated ${endDay}`}
+          />
+          <FormControlLabel
+            value="awaiting"
+            control={<Radio />}
+            label="Awaiting approval: add it without a date"
+          />
+        </RadioGroup>
+      )}
       <ETFormLabel required>Overage Responsibility</ETFormLabel>
       <div data-cy="overage-responsibility">
         <OverageResponsibilitySelect
