@@ -145,6 +145,7 @@ def test_an_extension_awaiting_approval_in_any_phase_holds_up_the_work(
     dry_run = check(client, auth_header, session, request, end_id)
     refused = save(client, auth_header, session, end_id, request)
     statuses = [phase_status(client, auth_header, session, i)["extension_awaiting_approval"] for i in (phase_id, earlier_id)]
+    alone = client.get(f"/api/v1/works/{last.work_id}/phase/{earlier_id}/additionalinfo", headers=auth_header).json[0]
     if resolved_by == "dating it":
         resolved = save(client, auth_header, session, pending.json["id"],
                         milestone_request(earlier_extension, started, started, 5))
@@ -157,6 +158,7 @@ def test_an_extension_awaiting_approval_in_any_phase_holds_up_the_work(
     assert refused.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert f"5 days in {earlier_name}" in refused.get_data(as_text=True)
     assert statuses == [True, False]
+    assert (alone["is_last_phase"], alone["extension_awaiting_approval"]) == (False, False)
     assert resolved.status_code == HTTPStatus.OK, resolved.json
     assert recorded.status_code == HTTPStatus.OK, recorded.json
 

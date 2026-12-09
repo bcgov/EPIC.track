@@ -163,9 +163,10 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
         counted = limit_phases(work_id)
         responsibilities = PhaseOverageResponsibilityService.find_by_work_id(work_id)
         awaiting_approval = bool(cls.extensions_awaiting_approval(events))
+        last_phase_id = work_phases[-1].id if work_phases else None
         if work_phase_id is not None:
             work_phases = [wp for wp in work_phases if wp.id == work_phase_id]
-        for index, work_phase in enumerate(work_phases, start=1):
+        for work_phase in work_phases:
             result_item = {"work_phase": work_phase}
             work_phase_events = cls._filter_sort_events(events, work_phase)
             own = cls.phase_days(work_phase, work_phase_events)
@@ -190,7 +191,7 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
                 phase.name for phase in sharing if phase.id != work_phase.id and phase.is_active]
             result_item["shared_time_limit"] = (
                 sum(phase.number_of_days or 0 for phase in sharing) if len(sharing) > 1 else None)
-            result_item["is_last_phase"] = index == len(work_phases)
+            result_item["is_last_phase"] = work_phase.id == last_phase_id
             # Only the last phase says so: earlier phases can close with one awaiting approval.
             result_item["extension_awaiting_approval"] = result_item["is_last_phase"] and awaiting_approval
             result_item["overage_responsibility"] = shared_responsibilities
