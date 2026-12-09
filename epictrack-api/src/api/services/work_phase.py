@@ -41,7 +41,7 @@ from .common_service import event_compare_func
 from sqlalchemy import func, and_
 
 
-def _actual_date(events: List[Event], position: EventPositionEnum) -> Optional[date]:
+def actual_date_at(events: List[Event], position: EventPositionEnum) -> Optional[date]:
     """The actual date of the first milestone at this position that has one."""
     found = next(
         (e for e in events if e.event_configuration.event_position == position and e.actual_date is not None), None)
@@ -161,6 +161,7 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
         result = []
         events = event_service.find_events(work_id, event_categories=PRIMARY_CATEGORIES)
         counted = limit_phases(work_id)
+        responsibilities = PhaseOverageResponsibilityService.find_by_work_id(work_id)
         if work_phase_id is not None:
             work_phases = [wp for wp in work_phases if wp.id == work_phase_id]
         for index, work_phase in enumerate(work_phases, start=1):
@@ -169,6 +170,8 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
             own = cls.phase_days(work_phase, work_phase_events)
             sharing = sharing_phases(work_phase, counted)
             days = cls.shared_limit_days(work_phase, own, sharing, events)
+            sharing_ids = {phase.id for phase in sharing}
+            shared_responsibilities = [r for r in responsibilities if r.work_phase_id in sharing_ids]
             result_item["total_number_of_days"] = days.time_allowed
 
             milestone_info = cls._get_milestone_information(work_phase_events)
@@ -180,13 +183,14 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
             result_item["extension_days_needed"] = days.extension_days_needed if work_phase.legislated else 0
             result_item["pending_extension_days"] = own.pending_extension_days
             result_item["days_over_limit"] = days.days_over_limit
-            result_item["overage_responsibility_needed"] = cls.lacks_overage_responsibility(work_phase, days)
+            result_item["overage_responsibility_needed"] = cls.lacks_overage_responsibility(
+                work_phase, days, shared_responsibilities)
             result_item["shares_time_limit_with"] = [
                 phase.name for phase in sharing if phase.id != work_phase.id and phase.is_active]
             result_item["shared_time_limit"] = (
                 sum(phase.number_of_days or 0 for phase in sharing) if len(sharing) > 1 else None)
             result_item["is_last_phase"] = index == len(work_phases)
-            result_item["overage_responsibility"] = PhaseOverageResponsibilityService.find_by_work_phase_id(int(work_phase.id), is_deleted=False)
+            result_item["overage_responsibility"] = shared_responsibilities
             result.append(result_item)
         return result
 
@@ -307,14 +311,14 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
 
         With end_date, it's None until the phase's START has an actual date.
         """
-        start = _actual_date(events, EventPositionEnum.START)
+        start = actual_date_at(events, EventPositionEnum.START)
         is_current = work_phase.work.current_work_phase_id == work_phase.id and work_phase.is_completed is False
         if end_date is not None:
             if start is None:
                 return None
             end = end_date.date()
         elif work_phase.is_completed or all(e.actual_date is not None for e in events):
-            end = _actual_date(events, EventPositionEnum.END)
+            end = actual_date_at(events, EventPositionEnum.END)
             # A completed phase without both dates has taken no days.
             start = start if end is not None else None
         else:
@@ -349,13 +353,17 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
         return shared_days(members, [phase.id for phase in sharing].index(work_phase.id))
 
     @staticmethod
-    def lacks_overage_responsibility(work_phase: WorkPhase, days: PhaseDays) -> bool:
+    def lacks_overage_responsibility(work_phase: WorkPhase, days: PhaseDays,
+                                     responsibilities: Optional[List] = None) -> bool:
         """Over its original time limit, extended or not, a phase closing it needs a responsibility and has none yet.
 
-        A shared limit's responsibility can be on any of its phases.
+        A shared limit's responsibility can be on any of its phases; pass them if already read.
         """
-        return (days.closes_limit and days.days_over_limit > 0 and work_phase.requires_overage_responsibility
-                and not PhaseOverageResponsibilityService.find_by_work_phase_id(work_phase.id, is_deleted=False))
+        if not (days.closes_limit and days.days_over_limit > 0 and work_phase.requires_overage_responsibility):
+            return False
+        if responsibilities is None:
+            responsibilities = PhaseOverageResponsibilityService.find_by_work_phase_id(work_phase.id, is_deleted=False)
+        return not responsibilities
 
     @classmethod
     def find_all_work_phases_with_additional_info(cls, staff_id: int = None, view_underage: bool = False) -> List[WorkPhase]:

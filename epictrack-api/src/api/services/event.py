@@ -17,7 +17,7 @@ import functools
 import re
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 from flask import current_app
 
 import pytz
@@ -54,7 +54,7 @@ from api.services.interruption_kind import InterruptionKindService
 from api.services.outcome_effect import OutcomeEffectService
 from api.services.outcome_configuration import OutcomeConfigurationService
 from api.services.phase_overage_responsibility_service import PhaseOverageResponsibilityService
-from api.services.work_phase import WorkPhaseService
+from api.services.work_phase import WorkPhaseService, actual_date_at
 from api.utils import demi_marks, util
 from api.utils.constants import CANADA_TIMEZONE
 from api.workplan.core.change import ChangeRefusedError, ChangeRequest, Changeset, plan_change
@@ -63,7 +63,7 @@ from api.workplan.core.effects import PlanEffect
 from api.workplan.rules import get_rule_set
 from api.workplan.core.work_plan import WorkPlan
 from api.workplan.engine import runs_v2
-from api.workplan.shared_limits import closing_phase, sharing_phases
+from api.workplan.shared_limits import closing_phase, limit_phases, sharing_phases
 from api.workplan.work_backfill import backfill_work, backfill_work_effects
 from api.workplan.work_plan_repository import NEW_MILESTONE, WorkPlanRepository
 from api.application_constants import MIN_WORK_START_DATE
@@ -90,6 +90,16 @@ def _day_basis(work_id: int):
     """The rule set's day basis for a phase an outcome adds to this work."""
     work = db.session.get(Work, work_id)
     return get_rule_set(db.session.get(WorkType, work.work_type_id).rule_set).default_day_basis
+
+
+def _with_effects(work_id: int, effects: Optional[List[PlanEffect]]) -> dict:
+    """A change request's effects, with the day basis for any phase they add."""
+    return {"effects": effects or [], "day_basis": _day_basis(work_id) if effects else None}
+
+
+def _in_phase(events: List[Event], phase_id: int) -> List[Event]:
+    """The events in this phase, in the order given."""
+    return [e for e in events if e.event_configuration.work_phase_id == phase_id]
 
 
 # The milestone roles that take an interruption kind, and what the user calls them.
@@ -143,9 +153,8 @@ class EventService:
         last_event = next(
             (
                 e
-                for e in all_work_events
+                for e in _in_phase(all_work_events, current_work_phase.id)
                 if e.actual_date is not None
-                and e.event_configuration.work_phase_id == current_work_phase.id
                 and e.event_configuration.event_position.value == EventPositionEnum.END.value
             ),
             None,
@@ -209,12 +218,6 @@ class EventService:
         all_work_events = cls.find_events(
             work_id, None, PRIMARY_CATEGORIES
         )
-        current_phase_events = list(
-            filter(
-                lambda x: x.event_configuration.work_phase_id == current_work_phase.id,
-                all_work_events,
-            )
-        )
         if not event.is_active:
             raise UnprocessableEntityError("Event is inactive and cannot be updated")
         cls._check_cause(event.event_configuration, data, event)
@@ -224,7 +227,7 @@ class EventService:
         if (event.event_position == EventPositionEnum.END.value
                 and event.actual_date is None
                 and data.get("actual_date")):
-            cls._check_phase_can_close(current_work_phase, current_phase_events, data.get("actual_date"))
+            cls._check_phase_can_close(current_work_phase, all_work_events, data.get("actual_date"))
 
         event = event.update(data, commit=False)
 
@@ -256,20 +259,22 @@ class EventService:
         return event
 
     @classmethod
-    def _check_phase_can_close(cls, work_phase: WorkPhase, phase_events: List[Event], end_date: datetime) -> None:
+    def _check_phase_can_close(cls, work_phase: WorkPhase, work_events: List[Event], end_date: datetime,
+                               phases: Optional[List[WorkPhase]] = None) -> None:
         """Refuse an end date that the phase's overage rules don't allow."""
-        refusal = cls._closing_refusal(work_phase, phase_events, end_date)
+        refusal = cls._closing_refusal(work_phase, work_events, end_date, phases)
         if refusal:
             raise UnprocessableEntityError(refusal)
 
     @classmethod
-    def _closing_refusal(cls, work_phase: WorkPhase, phase_events: List[Event], end_date: datetime) -> Optional[str]:
+    def _closing_refusal(cls, work_phase: WorkPhase, work_events: List[Event], end_date: datetime,
+                         phases: Optional[List[WorkPhase]] = None) -> Optional[str]:
         """Over its time, a legislated phase needs extensions covering it (the law); over its original limit, a responsibility.
 
         An undated extension is awaiting approval, and covers its days until it's dated. A time limit shared with
         earlier phases is checked when its last phase closes.
         """
-        days = cls._limit_days(work_phase, phase_events, end_date)
+        days = cls._limit_days(work_phase, work_events, end_date, phases)
         if days is None:
             current_app.logger.info("No start event found in the phase. Cannot calculate days taken or check overage responsibility.")
             return None
@@ -298,38 +303,45 @@ class EventService:
             event.event_configuration_id, data.get("outcome_id")) if dating else ([], [])
         changes = None if current_app.config["SKIP_EVENT_LOGIC"] else cls._plan_change(
             event, data, push_events, effects)
-        cls._check_phases_can_close(event.work_id, changes)
-        overages = cls._overages(event.work_id, changes.recounted if changes else set())
-        with _all_or_nothing():
-            event = event.update(data, commit=False)
-            if changes is not None:
-                WorkPlanRepository.save(event.work_id, changes)
-            cls._check_recounted(event.work_id, overages)
-            if dating:
-                cls._finish_outcome(event, effects, rows, changes)
-        if commit:
-            db.session.commit()
-        return event
+        return cls._save_planned(event.work_id, changes, commit, lambda: event.update(data, commit=False),
+                                 outcome=(effects, rows) if dating else None)
 
     @classmethod
     def _create_event_from_plan(cls, data: dict, work_phase: WorkPhase, push_events: bool, commit: bool) -> Event:
         """Add a milestone through the v2 planner, with the children dated from it."""
         configuration = cls._addable_configuration(data.get("event_configuration_id"), work_phase)
         cls._check_cause(configuration, data)
-        changes = None
-        effects, rows = WorkPlanRepository.outcome_effects(
-            configuration.id, data.get("outcome_id")) if data.get("actual_date") else ([], [])
-        if not current_app.config["SKIP_EVENT_LOGIC"]:
-            changes = cls._plan_addition(configuration, data, push_events, effects)
-            cls._check_phases_can_close(work_phase.work_id, changes)
+        dated = bool(data.get("actual_date"))
+        effects, rows = WorkPlanRepository.outcome_effects(configuration.id, data.get("outcome_id")) if dated else ([], [])
+        changes = None if current_app.config["SKIP_EVENT_LOGIC"] else cls._plan_addition(
+            configuration, data, push_events, effects)
         data["work_id"] = work_phase.work_id
-        with _all_or_nothing():
+
+        def write():
             event = Event(**data)
             event.flush()
+            return event
+        return cls._save_planned(work_phase.work_id, changes, commit, write, adding=True,
+                                 outcome=(effects, rows) if dated else None)
+
+    @classmethod
+    def _save_planned(  # pylint: disable=too-many-arguments
+            cls, work_id: int, changes: Optional[Changeset], commit: bool,
+            write: Callable[[], Optional[Event]] = lambda: None, adding: bool = False,
+            outcome: Optional[Tuple[List[PlanEffect], List[OutcomeEffect]]] = None) -> Optional[Event]:
+        """Check what the change closes, then write the milestone, the plan and its outcome together, or none of them.
+
+        `write` saves the milestone's row; `adding` maps the planner's new milestone to it.
+        """
+        cls._check_phases_can_close(work_id, changes)
+        overages = cls._overages(work_id, changes.recounted if changes else set())
+        with _all_or_nothing():
+            event = write()
             if changes is not None:
-                WorkPlanRepository.save(work_phase.work_id, changes, created={NEW_MILESTONE: event.id})
-            if event.actual_date:
-                cls._finish_outcome(event, effects, rows, changes)
+                WorkPlanRepository.save(work_id, changes, created={NEW_MILESTONE: event.id} if adding else None)
+            cls._check_recounted(work_id, overages)
+            if outcome is not None:
+                cls._finish_outcome(event, *outcome, changes)
         if commit:
             db.session.commit()
         return event
@@ -381,13 +393,10 @@ class EventService:
         """Every phase a change completes has to pass the overage rules."""
         if changes is None or not changes.closed_phases:
             return
-        work_events = cls.find_events(work_id, None, PRIMARY_CATEGORIES)
+        work_events, phases = cls.find_events(work_id, None, PRIMARY_CATEGORIES), limit_phases(work_id)
         for phase_id, end_date in changes.closed_phases.items():
             cls._check_phase_can_close(
-                WorkPhase.find_by_id(phase_id),
-                [e for e in work_events if e.event_configuration.work_phase_id == phase_id],
-                datetime.combine(end_date, datetime.min.time()),
-            )
+                WorkPhase.find_by_id(phase_id), work_events, datetime.combine(end_date, datetime.min.time()), phases)
 
     @classmethod
     def _finish_outcome(cls, event: Event, effects: List[PlanEffect], rows: List[OutcomeEffect],
@@ -412,11 +421,7 @@ class EventService:
         plan = WorkPlanRepository.load(event.work_id)
         if event.id not in plan.milestones:
             return None
-        milestone = plan.milestones[event.id]
-        changes = cls._planned(plan, ChangeRequest(
-            milestone_id=event.id, anticipated=milestone.anticipated, actual=milestone.actual,
-            number_of_days=milestone.number_of_days, push=False, effects=effects,
-            day_basis=_day_basis(event.work_id)))
+        changes = cls._planned(plan, cls._as_it_is(plan, event.id, **_with_effects(event.work_id, effects)))
         cls._check_phases_can_close(event.work_id, changes)
         WorkPlanRepository.save(event.work_id, changes)
         return changes
@@ -433,10 +438,16 @@ class EventService:
         request = ChangeRequest(
             milestone_id=event.id, anticipated=anticipated.date(), actual=actual.date() if actual else None,
             number_of_days=data.get("number_of_days", event.number_of_days) or 0, push=bool(push_events),
-            correcting=cls._is_correction(event, data), effects=effects or [],
-            day_basis=_day_basis(event.work_id) if effects else None,
+            correcting=cls._is_correction(event, data), **_with_effects(event.work_id, effects),
         )
         return cls._planned(plan, request)
+
+    @staticmethod
+    def _as_it_is(plan: WorkPlan, event_id: int, **change) -> ChangeRequest:
+        """A request keeping the milestone's dates, for its effects or its delete."""
+        milestone = plan.milestones[event_id]
+        return ChangeRequest(milestone_id=event_id, anticipated=milestone.anticipated, actual=milestone.actual,
+                             number_of_days=milestone.number_of_days, push=False, **change)
 
     @staticmethod
     def _is_correction(event: Event, data: dict) -> bool:
@@ -454,15 +465,25 @@ class EventService:
         """Days over its time each completed phase is, by its recorded dates; a shared limit counts on its closing phase."""
         if not phase_ids:
             return {}
-        work_events = cls.find_events(work_id, None, PRIMARY_CATEGORIES)
-        overages = {}
-        for phase_id in {closing_phase(sharing_phases(WorkPhase.find_by_id(i))).id for i in phase_ids}:
-            events = [e for e in work_events if e.event_configuration.work_phase_id == phase_id]
-            end = next((e for e in events if e.event_position == EventPositionEnum.END.value and e.actual_date), None)
+        work_events, phases = cls.find_events(work_id, None, PRIMARY_CATEGORIES), limit_phases(work_id)
+        return {
+            phase.id: cls._overage_days_if_ended(phase, work_events, end, phases) or 0
+            for phase, end in cls._recorded_ends(work_events, phases, phase_ids)
+        }
+
+    @staticmethod
+    def _recorded_ends(work_events: List[Event], phases: List[WorkPhase], phase_ids) -> List[Tuple[WorkPhase, datetime]]:
+        """Each phase closing these phases' time limits, with its END's actual date; unended ones are left out."""
+        closing = {}
+        for phase_id in phase_ids:
+            phase = closing_phase(sharing_phases(WorkPhase.find_by_id(phase_id), phases))
+            closing[phase.id] = phase
+        ends = []
+        for phase in closing.values():
+            end = actual_date_at(_in_phase(work_events, phase.id), EventPositionEnum.END)
             if end is not None:
-                days = cls._overage_days_if_ended(WorkPhase.find_by_id(phase_id), events, end.actual_date)
-                overages[phase_id] = days or 0
-        return overages
+                ends.append((phase, datetime.combine(end, datetime.min.time())))
+        return ends
 
     @classmethod
     def _check_recounted(cls, work_id: int, before: Dict[int, int]) -> None:
@@ -470,12 +491,10 @@ class EventService:
         if not before:
             return
         db.session.flush()
-        work_events = cls.find_events(work_id, None, PRIMARY_CATEGORIES)
-        for phase_id, days in cls._overages(work_id, before).items():
-            if days > max(before[phase_id], 0):
-                events = [e for e in work_events if e.event_configuration.work_phase_id == phase_id]
-                end = next(e for e in events if e.event_position == EventPositionEnum.END.value)
-                cls._check_phase_can_close(WorkPhase.find_by_id(phase_id), events, end.actual_date)
+        work_events, phases = cls.find_events(work_id, None, PRIMARY_CATEGORIES), limit_phases(work_id)
+        for phase, end in cls._recorded_ends(work_events, phases, before):
+            if (cls._overage_days_if_ended(phase, work_events, end, phases) or 0) > max(before[phase.id], 0):
+                cls._check_phase_can_close(phase, work_events, end, phases)
 
     @classmethod
     def _plan_addition(cls, configuration: EventConfiguration, data: dict, push_events: bool,
@@ -495,7 +514,7 @@ class EventService:
         request = ChangeRequest(
             milestone_id=addition.milestone.id, anticipated=addition.milestone.anticipated, actual=actual,
             number_of_days=addition.milestone.number_of_days, push=bool(push_events), adding=addition,
-            effects=effects or [], day_basis=_day_basis(plan.work_id) if effects else None,
+            **_with_effects(plan.work_id, effects),
         )
         return cls._planned(plan, request)
 
@@ -592,26 +611,27 @@ class EventService:
                 or (event_old_data or {}).get("actual_date")
                 or not actual_date):
             return None
-        current_phase_events = [
-            e for e in cls.find_events(current_work_phase.work_id, None, PRIMARY_CATEGORIES)
-            if e.event_configuration.work_phase_id == current_work_phase.id
-        ]
-        return cls._limit_days(current_work_phase, current_phase_events, actual_date)
+        work_events = cls.find_events(current_work_phase.work_id, None, PRIMARY_CATEGORIES)
+        return cls._limit_days(current_work_phase, work_events, actual_date)
 
-    @classmethod
-    def _limit_days(cls, work_phase: WorkPhase, phase_events: List[Event], end_date) -> Optional[PhaseDays]:
-        """The phase's days if it ended on end_date, against the time limit it may share with other phases."""
-        own = WorkPhaseService.phase_days(work_phase, phase_events, end_date)
-        sharing = sharing_phases(work_phase)
+    @staticmethod
+    def _limit_days(work_phase: WorkPhase, work_events: List[Event], end_date,
+                    phases: Optional[List[WorkPhase]] = None) -> Optional[PhaseDays]:
+        """The phase's days if it ended on end_date, against the time limit it may share with other phases.
+
+        Pass `phases` (limit_phases) if already read.
+        """
+        own = WorkPhaseService.phase_days(work_phase, _in_phase(work_events, work_phase.id), end_date)
+        sharing = sharing_phases(work_phase, phases)
         if own is None or len(sharing) == 1:
             return own
-        return WorkPhaseService.shared_limit_days(
-            work_phase, own, sharing, cls.find_events(work_phase.work_id, None, PRIMARY_CATEGORIES))
+        return WorkPhaseService.shared_limit_days(work_phase, own, sharing, work_events)
 
     @classmethod
-    def _overage_days_if_ended(cls, current_work_phase: WorkPhase, current_phase_events: List[Event], end_date):
+    def _overage_days_if_ended(cls, work_phase: WorkPhase, work_events: List[Event], end_date,
+                               phases: Optional[List[WorkPhase]] = None):
         """Days over its time the phase would be if it ended on end_date, or None until its START has happened."""
-        days = cls._limit_days(current_work_phase, current_phase_events, end_date)
+        days = cls._limit_days(work_phase, work_events, end_date, phases)
         return None if days is None else days.days_over
 
     @classmethod
@@ -1063,11 +1083,8 @@ class EventService:
             return True
         if not event.actual_date: # event is not completed
             return True
-        current_phase_events = [
-            e for e in cls.find_events(event.work_id, None, PRIMARY_CATEGORIES)
-            if e.event_configuration.work_phase_id == current_work_phase.id
-        ]
-        refusal = cls._closing_refusal(current_work_phase, current_phase_events, event.actual_date)
+        work_events = cls.find_events(event.work_id, None, PRIMARY_CATEGORIES)
+        refusal = cls._closing_refusal(current_work_phase, work_events, event.actual_date)
         if refusal is None:
             return True
         if throw_error:
@@ -1215,15 +1232,7 @@ class EventService:
         cls, all_work_events: List[Event], event: Event, current_work_phase: WorkPhase
     ):
         """Find the index of given event in the list of existing events"""
-        all_phase_events = list(
-            filter(
-                lambda x: x.event_configuration.work_phase_id == current_work_phase.id,
-                all_work_events,
-            )
-        )
-        all_phase_events = sorted(
-            all_phase_events, key=functools.cmp_to_key(event_compare_func)
-        )
+        all_phase_events = cls._find_work_phase_events(all_work_events, current_work_phase.id)
         event_index_if_existing = cls._find_event_index_in_array(
             all_phase_events, event
         )
@@ -1366,16 +1375,7 @@ class EventService:
         cls, all_work_events: List[Event], work_phase_id: int
     ) -> List[Event]:
         """Filter the work events to find the phase event"""
-        phase_events = list(
-            filter(
-                lambda x: x.event_configuration.work_phase_id == work_phase_id,
-                all_work_events,
-            )
-        )
-        phase_events = sorted(
-            phase_events, key=functools.cmp_to_key(event_compare_func)
-        )
-        return phase_events
+        return sorted(_in_phase(all_work_events, work_phase_id), key=functools.cmp_to_key(event_compare_func))
 
     @classmethod
     def _previous_event_actual_date_rule(  # pylint: disable=too-many-arguments
@@ -1712,17 +1712,7 @@ class EventService:
         plan = WorkPlanRepository.load(event.work_id)
         if event.id not in plan.milestones:
             raise UnprocessableEntityError("Locked events cannot be deleted")
-        milestone = plan.milestones[event.id]
-        request = ChangeRequest(
-            milestone_id=event.id, anticipated=milestone.anticipated, actual=milestone.actual,
-            number_of_days=milestone.number_of_days, push=False, deleting=True,
-        )
-        changes = cls._planned(plan, request)
-        overages = cls._overages(event.work_id, changes.recounted)
-        with _all_or_nothing():
-            WorkPlanRepository.save(event.work_id, changes)
-            cls._check_recounted(event.work_id, overages)
-        db.session.commit()
+        cls._save_planned(event.work_id, cls._planned(plan, cls._as_it_is(plan, event.id, deleting=True)), commit=True)
         return "Deleted successfully"
 
     @staticmethod
