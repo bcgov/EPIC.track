@@ -444,6 +444,7 @@ class TestEventServiceUpdateEvent:
             with patch.object(Event, 'find_by_id', return_value=end_event), \
                     patch.object(WorkPhase, 'find_by_id', return_value=phase), \
                     patch.object(EventService, 'find_events', return_value=[start_event, end_event]), \
+                    patch.object(EventService, '_completes_work', return_value=False), \
                     patch('api.services.event.authorisation.check_auth', return_value=True), \
                     patch('api.services.event.PhaseOverageResponsibilityService.find_by_work_phase_id',
                           return_value=[]):
@@ -484,6 +485,7 @@ class TestEventServiceUpdateEvent:
             with patch.object(Event, 'find_by_id', return_value=end_event), \
                     patch.object(WorkPhase, 'find_by_id', return_value=phase), \
                     patch.object(EventService, 'find_events', return_value=events), \
+                    patch.object(EventService, '_completes_work', return_value=False), \
                     patch('api.services.event.authorisation.check_auth', return_value=True), \
                     patch('api.services.event.PhaseOverageResponsibilityService.find_by_work_phase_id',
                           return_value=[MagicMock()] if has_responsibility else []):

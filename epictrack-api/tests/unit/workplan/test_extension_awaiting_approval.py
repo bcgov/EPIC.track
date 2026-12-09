@@ -21,8 +21,8 @@ from api.models import Event, EventConfiguration, OutcomeConfiguration, Work, Wo
 from api.models.event_template import EventPositionEnum
 from api.models.work import WorkStateEnum
 from tests.unit.workplan.work_plan_api import (
-    DAYS_LATE, add, boundary, check, close_late, create_work, end_request, extension_configuration, milestone_request,
-    phase_status, phases, record_responsibility, save, under_way)
+    DAYS_LATE, add, boundary, check, close_late, create_work, end_request, events, extension_configuration,
+    milestone_request, phase_status, phases, record_responsibility, save, under_way)
 
 
 def _last_legislated_with_extension(work_phases):
@@ -193,8 +193,71 @@ def test_only_an_end_that_completes_the_work_waits_for_approval(
     assert saved.status_code == (HTTPStatus.UNPROCESSABLE_ENTITY if completes else HTTPStatus.OK), saved.json
 
 
-@pytest.mark.usefixtures("v2")
-def test_withdrawing_isn_t_held_up_by_an_extension_awaiting_approval(client, auth_header, session):
+SCREENING = "Screening Decision for Minister's Designation Application"
+ENDS_THE_WORK = "Project submitted exceeds RPR threshold(s) and is Substantially Started"
+
+
+def _screening_awaiting_approval(client, auth_header, session):
+    """A Minister's Designation Application Review with an extension awaiting approval and its screening undated."""
+    work = create_work(client, auth_header, session, 2, "Screened while awaiting approval")
+    review = next(p for p in phases(work) if p.name == "Minister's Designation Application Review")
+    for phase in phases(work):
+        start = boundary(phase, EventPositionEnum.START)
+        start.actual_date = start.anticipated_date
+        if phase.id == review.id:
+            break
+        boundary(phase, EventPositionEnum.END).actual_date = boundary(phase, EventPositionEnum.END).anticipated_date
+        phase.is_completed = True
+    screening = next(e for e in events(review) if e.name == SCREENING)
+    for event in events(review):
+        if (event.event_configuration.event_position == EventPositionEnum.INTERMEDIATE
+                and event.anticipated_date < screening.anticipated_date):
+            event.actual_date = start.actual_date
+    work.current_work_phase_id = review.id
+    session.commit()
+    review_id, screening_id, started = review.id, screening.id, start.actual_date
+    record_responsibility(client, auth_header, session, review_id)
+    pending = add(client, auth_header, session, review_id,
+                  milestone_request(extension_configuration(session.get(WorkPhase, review_id)), started, days=5))
+    assert pending.status_code == HTTPStatus.CREATED, pending.json
+    screening = session.get(Event, screening_id)
+    return screening_id, screening.event_configuration, started + timedelta(days=1)
+
+
+def _decided(configuration, planned, day, outcome):
+    chosen = OutcomeConfiguration.query.filter_by(event_configuration_id=configuration.id, name=outcome).one()
+    return {**milestone_request(configuration, planned, day), "outcome_id": chosen.id}
+
+
+@pytest.mark.parametrize("outcome, completes", [
+    (ENDS_THE_WORK, True), ('Draft Minister\'s Designation Application is for an "eligible" project', False)])
+def test_a_decision_that_ends_the_work_early_waits_for_approval(
+        client, auth_header, session, phase_engine, outcome, completes):
+    """An earlier phase's decision that completes the work waits for the extension, as the last END does."""
+    screening_id, configuration, day = _screening_awaiting_approval(client, auth_header, session)
+    request = _decided(configuration, session.get(Event, screening_id).anticipated_date, day, outcome)
+
+    dry_run = check(client, auth_header, session, request, screening_id)
+    saved = save(client, auth_header, session, screening_id, request)
+
+    assert (dry_run["completes_work"], dry_run["extension_awaiting_approval"]) == (completes, completes)
+    assert saved.status_code == (HTTPStatus.UNPROCESSABLE_ENTITY if completes else HTTPStatus.OK), saved.json
+    assert ("awaiting approval" in saved.get_data(as_text=True)) == completes
+
+
+def test_adding_a_milestone_that_ends_the_work_waits_for_approval(client, auth_header, session):
+    """v1 adds any configuration dated, so a decision that completes the work is checked when it's added too."""
+    screening_id, configuration, day = _screening_awaiting_approval(client, auth_header, session)
+    phase_id = configuration.work_phase_id
+
+    added = add(client, auth_header, session, phase_id, _decided(configuration, day, day, ENDS_THE_WORK))
+
+    assert added.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, added.json
+    assert "awaiting approval" in added.get_data(as_text=True)
+    assert session.get(Event, screening_id).actual_date is None
+
+
+def test_withdrawing_isn_t_held_up_by_an_extension_awaiting_approval(client, auth_header, session, phase_engine):
     """A withdrawn work ends however its extensions stand: only completing it waits for their approval."""
     work = create_work(client, auth_header, session, 1, "Withdrawn while awaiting approval")
     first, review = phases(work)[:2]
@@ -203,7 +266,10 @@ def test_withdrawing_isn_t_held_up_by_an_extension_awaiting_approval(client, aut
     outcome = OutcomeConfiguration.query.filter_by(
         event_configuration_id=withdrawn.id, name="PN Submission Withdrawn").one()
     review_id, review_start = review.id, boundary(review, EventPositionEnum.START).anticipated_date
-    day = boundary(first, EventPositionEnum.START).anticipated_date + timedelta(days=1)
+    start = boundary(first, EventPositionEnum.START)
+    start.actual_date = start.anticipated_date
+    session.commit()
+    day = start.actual_date + timedelta(days=1)
     work_id, request = work.id, {**milestone_request(withdrawn, day, day), "outcome_id": outcome.id}
     record_responsibility(client, auth_header, session, review_id)
     pending = add(client, auth_header, session, review_id,
