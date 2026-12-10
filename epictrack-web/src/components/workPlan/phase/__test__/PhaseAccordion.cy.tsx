@@ -331,6 +331,38 @@ describe("PhaseAccordion", () => {
     cy.contains("Enter its actual date once it's approved.").should("exist");
   });
 
+  it("shows the days allowed once an extension awaiting approval is dated", () => {
+    const note =
+      "A Time Limit Extension of 11 days is awaiting approval. The time allowed becomes 71 days once it's dated.";
+    cy.viewport(1440, 900);
+    mountOverPhase({ legislated: true }, 0, {
+      days_taken: 35,
+      days_left: 25,
+      total_number_of_days: 60,
+      days_over_limit: 0,
+      awaiting_extension_days: 11,
+    });
+
+    cy.contains("35 / 60").should("exist");
+    cy.get('[data-cy="days-once-approved"]').should(
+      "have.text",
+      "71 once approved",
+    );
+    cy.contains(note).should("not.exist");
+    cy.get('[data-cy="days-once-approved"]').trigger("mouseover");
+    cy.contains(note).should("be.visible");
+  });
+
+  it("shows no days once approved with no extension awaiting approval", () => {
+    mountOverPhase({ legislated: true }, 0, {
+      days_over_limit: 0,
+      awaiting_extension_days: 0,
+    });
+
+    cy.contains("14 / 10").should("exist");
+    cy.get('[data-cy="days-once-approved"]').should("not.exist");
+  });
+
   it("says which phase shares its time limit only when its days are hovered", () => {
     const note =
       "Shares a 30-day time limit with Minister's Designation Decision.";

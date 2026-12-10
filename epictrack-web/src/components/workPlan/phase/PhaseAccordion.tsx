@@ -10,7 +10,7 @@ import {
 import { When } from "react-if";
 import { Box, Button, Grid, IconButton, SxProps, Tooltip } from "@mui/material";
 import Moment from "moment";
-import { ETCaption1, ETParagraph } from "components/shared";
+import { ETCaption1, ETCaption2, ETParagraph } from "components/shared";
 import { Restricted } from "components/shared/restricted";
 import { showNotification } from "components/shared/notificationProvider";
 import BorderLinearProgress from "components/shared/progress/Progress";
@@ -33,6 +33,7 @@ import {
 import OverageResponsibilityForm from "./overageResponsibility/OverageResponsibilityForm";
 import { useIsActiveTeamMember } from "../utils";
 import WarningBox from "components/shared/warningBox";
+import { dayCount } from "utils";
 
 const GoToIcon: FC<IconProps> = Icons["GoToIcon"];
 const ExpandIcon: FC<IconProps> = Icons["ExpandIcon"];
@@ -129,6 +130,9 @@ const PhaseAccordion = ({
   const extensionDaysNeeded = phase.extension_days_needed ?? 0;
   const needsExtensionToComplete = isLegislated && extensionDaysNeeded > 0;
   const pendingExtensionDays = phase.pending_extension_days ?? 0;
+  const awaitingExtensionDays = phase.awaiting_extension_days ?? 0;
+  const allowedOnceApproved =
+    phase.total_number_of_days + awaitingExtensionDays;
   // Over its original time limit the phase needs a responsibility, even with an extension covering it.
   const isOverLimit = (phase.days_over_limit ?? 0) > 0;
   const needsResponsibilityToComplete = Boolean(
@@ -299,58 +303,79 @@ const PhaseAccordion = ({
                 <SummaryItem
                   title={"Days"}
                   children={
-                    <Box
-                      sx={{
-                        display: "flex",
-                        flexDirection: "row",
-                      }}
-                    >
-                      <ETParagraph
-                        bold={isSelectedPhase}
+                    <Box>
+                      <Box
                         sx={{
-                          ...summaryContentStyle,
-                          color: getPhaseOverdueColour(
-                            isOverageResponsibilityRequired,
-                            isCompleted,
-                          ),
+                          display: "flex",
+                          flexDirection: "row",
                         }}
                       >
-                        <>
-                          {phase.days_taken} / {phase.total_number_of_days}
-                          {isOverageResponsibilityRequired && (
-                            <> {daysTakenText}</>
-                          )}
-                        </>
-                      </ETParagraph>
-                      <When condition={phase.days_left < 0}>
-                        <Box
+                        <ETParagraph
+                          bold={isSelectedPhase}
                           sx={{
-                            ml: "4px",
+                            ...summaryContentStyle,
+                            color: getPhaseOverdueColour(
+                              isOverageResponsibilityRequired,
+                              isCompleted,
+                            ),
                           }}
                         >
-                          <IndicatorIcon />
-                        </Box>
-                      </When>
-                      <When condition={phase.work_phase.is_suspended}>
-                        <Box
-                          sx={{
-                            ml: "4px",
-                          }}
-                        >
-                          <PauseIcon />
-                        </Box>
-                      </When>
-                      {sharedTimeLimitNote && (
-                        <Tooltip title={sharedTimeLimitNote}>
+                          <>
+                            {phase.days_taken} / {phase.total_number_of_days}
+                            {isOverageResponsibilityRequired && (
+                              <> {daysTakenText}</>
+                            )}
+                          </>
+                        </ETParagraph>
+                        <When condition={phase.days_left < 0}>
                           <Box
-                            component="span"
                             sx={{
                               ml: "4px",
-                              display: "flex",
-                              alignItems: "center",
                             }}
                           >
-                            <InfoIcon fill={Palette.neutral.main} />
+                            <IndicatorIcon />
+                          </Box>
+                        </When>
+                        <When condition={phase.work_phase.is_suspended}>
+                          <Box
+                            sx={{
+                              ml: "4px",
+                            }}
+                          >
+                            <PauseIcon />
+                          </Box>
+                        </When>
+                        {sharedTimeLimitNote && (
+                          <Tooltip title={sharedTimeLimitNote}>
+                            <Box
+                              component="span"
+                              sx={{
+                                ml: "4px",
+                                display: "flex",
+                                alignItems: "center",
+                              }}
+                            >
+                              <InfoIcon fill={Palette.neutral.main} />
+                            </Box>
+                          </Tooltip>
+                        )}
+                      </Box>
+                      {awaitingExtensionDays > 0 && (
+                        <Tooltip
+                          title={`A Time Limit Extension of ${dayCount(awaitingExtensionDays)} is awaiting approval. The time allowed becomes ${dayCount(allowedOnceApproved)} once it's dated.`}
+                        >
+                          <Box component="span" sx={{ display: "block" }}>
+                            <ETCaption2
+                              data-cy="days-once-approved"
+                              sx={{
+                                ...summaryContentStyle,
+                                display: "block",
+                                minHeight: 0,
+                                color: Palette.neutral.main,
+                              }}
+                            >
+                              {allowedOnceApproved} once approved
+                            </ETCaption2>
                           </Box>
                         </Tooltip>
                       )}
