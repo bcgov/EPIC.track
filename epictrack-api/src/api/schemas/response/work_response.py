@@ -264,6 +264,22 @@ class WorkPhaseAdditionalInfoResponseSchema(Schema):
     days_over_limit = fields.Number(
         metadata={"description": "Days taken beyond the phase's original time limit, whatever its extensions allow"}
     )
+    extension_days = fields.Number(
+        metadata={"description": "Days of dated Time Limit Extensions, across the phases sharing the time limit"}
+    )
+    awaiting_extension_days = fields.Number(
+        metadata={"description": "Days of Time Limit Extensions awaiting approval, across the phases sharing the "
+                                 "time limit"}
+    )
+    time_limit_ends = fields.Date(
+        allow_none=True,
+        metadata={"description": "For a legislated phase, the last day its time limit's closing phase can end "
+                                 "without another Time Limit Extension"}
+    )
+    planned_extension_days = fields.Number(
+        metadata={"description": "Days of Time Limit Extension the time limit needs if its closing phase ends on its "
+                                 "planned end, less those awaiting approval"}
+    )
     overage_responsibility_needed = fields.Boolean(
         metadata={"description": "Whether the phase needs an Overage Responsibility to close, if it ended today"}
     )

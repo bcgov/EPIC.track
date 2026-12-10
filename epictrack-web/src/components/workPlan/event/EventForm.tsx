@@ -55,6 +55,7 @@ import {
   defaultAnticipatedDate,
   eventInputs,
   eventsApi,
+  extendsTimeLimit,
   extensionAwaitingApproval,
   extensionDaysRequired,
   extensionForOverage,
@@ -443,6 +444,28 @@ const EventForm = ({
       setValue("overage_responsibilities", phaseResponsibilities);
     }
   }, [selectedConfiguration, phaseResponsibilities, setValue]);
+
+  // A new extension starts with the days its time limit needs to close on the planned end.
+  useEffect(() => {
+    const needed = workPhaseAdditionalInfo?.planned_extension_days ?? 0;
+    if (
+      !event &&
+      needed > 0 &&
+      extendsTimeLimit(
+        selectedConfiguration,
+        workPhaseAdditionalInfo?.time_limit_ends,
+      ) &&
+      !Number(getValues("number_of_days"))
+    ) {
+      setValue("number_of_days", needed);
+    }
+  }, [
+    event,
+    selectedConfiguration,
+    workPhaseAdditionalInfo,
+    getValues,
+    setValue,
+  ]);
 
   useEffect(() => {
     const labels = dateLabels(selectedConfiguration);
@@ -930,6 +953,12 @@ const EventForm = ({
               <ControlledDatePicker
                 name="actual_date"
                 disabled={isFormFieldsLocked && !correcting}
+                helperText={
+                  takesOverageResponsibility(selectedConfiguration) &&
+                  !event?.actual_date
+                    ? "Leave it empty while the extension awaits approval."
+                    : undefined
+                }
                 defaultValue={
                   event?.actual_date ? dayjs(event?.actual_date).format() : ""
                 }
@@ -970,7 +999,7 @@ const EventForm = ({
             <When condition={showDatePushWarning}>
               <Grid item xs={12}>
                 <WarningBox
-                  title="Selecting this date will extend subsequent Milestones beyond the legislated time limit. You might need to add an Extension Milestone to complete the Phase."
+                  title="Selecting this date will extend subsequent Milestones beyond the legislated time limit. You might need to add a Time Limit Extension to complete the Phase."
                   isTitleBold={false}
                 />
               </Grid>
@@ -997,6 +1026,9 @@ const EventForm = ({
                   daysLocked={isFormFieldsLocked && !correcting}
                   onChangeDay={eventDateCheck}
                   configuration={selectedConfiguration}
+                  phaseInfo={workPhaseAdditionalInfo}
+                  dateCheck={dateCheckStatus}
+                  event={event}
                   responsibilityRequired={requiresOverageResponsibility(
                     selectedConfiguration,
                     actualAdded,
@@ -1083,6 +1115,7 @@ const EventForm = ({
           {extensionDays > 0 && !lockDialogMessage && (
             <ExtensionForOverageInput
               days={extensionDays}
+              phaseInfo={workPhaseAdditionalInfo}
               endDate={getValues("actual_date") ?? undefined}
               eaActId={work?.ea_act_id}
               actSectionId={overageActSectionId}

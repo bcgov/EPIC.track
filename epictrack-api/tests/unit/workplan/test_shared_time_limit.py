@@ -25,8 +25,8 @@ from api.services.phase_overage_responsibility_service import PhaseOverageRespon
 from api.workplan import engine
 from api.workplan.shared_limits import sharing_phases
 from tests.unit.workplan.work_plan_api import (
-    DAYS_LATE, add, boundary, check, create_work, end_request, events, extension_configuration, milestone_request,
-    phase_status, phases, record_responsibility, save, under_way)
+    DAYS_LATE, add, boundary, check, close_first_of_pair, create_work, end_request, events, extension_configuration,
+    first_of_a_pair, milestone_request, phase_status, phases, record_responsibility, save, under_way)
 from tests.utilities.migrations import load_migration
 
 MIGRATION = "0fa5e7fdf8af_share_time_limits_across_split_phases.py"
@@ -34,29 +34,10 @@ MIGRATION = "0fa5e7fdf8af_share_time_limits_across_split_phases.py"
 REVIEW_LIMIT, SHARED_LIMIT = 56, 60
 
 
-def _first_of_a_pair(work_phases):
-    """The legislated phase whose time limit the next phase shares, with its extension configuration."""
-    return next(((phase, extension_configuration(phase)) for phase, after in zip(work_phases, work_phases[1:])
-                 if phase.legislated and after.shares_previous_time_limit), None)
-
-
 def _decision_under_way(client, auth_header, session, review_days):
     """The pair's second phase under way, after the first took `review_days`; returns both ids and the first's extension."""
-    review_id, review_extension = under_way(client, auth_header, session, _first_of_a_pair)
-    review = session.get(WorkPhase, review_id)
-    decision = next(p for p in phases(review.work) if p.sort_order > review.sort_order)
-    start, end = boundary(review, EventPositionEnum.START), boundary(review, EventPositionEnum.END)
-    end.actual_date = end.anticipated_date = start.actual_date + timedelta(days=review_days)
-    review.is_completed = True
-    decision_start, decision_end = boundary(decision, EventPositionEnum.START), boundary(decision, EventPositionEnum.END)
-    decision_start.actual_date = decision_start.anticipated_date = end.actual_date + timedelta(days=1)
-    decision_end.anticipated_date = decision_start.actual_date + timedelta(days=3)
-    for event in events(decision):
-        if event.event_configuration.event_position == EventPositionEnum.INTERMEDIATE:
-            event.actual_date = decision_start.actual_date
-    review.work.current_work_phase_id = decision.id
-    session.commit()
-    return review_id, decision.id, review_extension
+    review_id, review_extension = under_way(client, auth_header, session, first_of_a_pair)
+    return review_id, close_first_of_pair(session, review_id, review_days), review_extension
 
 
 def _record_decision(session, decision_id, days_after_start):
@@ -72,7 +53,7 @@ def _decision_days(phase_engine, days_after_start):
 
 def test_the_first_phase_of_a_pair_closes_over_its_own_limit(client, auth_header, session, phase_engine):
     """Even past the whole shared limit, its days count only when the pair's last phase closes."""
-    review_id, _ = under_way(client, auth_header, session, _first_of_a_pair)
+    review_id, _ = under_way(client, auth_header, session, first_of_a_pair)
     review = session.get(WorkPhase, review_id)
     start, end = boundary(review, EventPositionEnum.START), boundary(review, EventPositionEnum.END)
     end_id, request = end.id, end_request(end, start.actual_date + timedelta(days=SHARED_LIMIT + DAYS_LATE))
@@ -171,7 +152,7 @@ def test_the_pair_has_one_overage_responsibility(client, auth_header, session, p
 
 def test_a_skipped_second_phase_leaves_the_first_the_whole_limit(client, auth_header, session, phase_engine):
     """When the CEAO decides, the Decision phase is skipped and the review has the pair's 60 days, checked as it closes."""
-    review_id, _ = under_way(client, auth_header, session, _first_of_a_pair)
+    review_id, _ = under_way(client, auth_header, session, first_of_a_pair)
     review = session.get(WorkPhase, review_id)
     next(p for p in phases(review.work) if p.sort_order > review.sort_order).is_active = False
     session.commit()
@@ -191,7 +172,7 @@ def test_a_skipped_second_phase_leaves_the_first_the_whole_limit(client, auth_he
 @pytest.mark.usefixtures("v2")
 def test_correcting_a_review_whose_decision_is_skipped_rechecks_it(client, auth_header, session):
     """With the Decision skipped, the review closes the shared limit, so a correction past it needs an extension."""
-    review_id, _ = under_way(client, auth_header, session, _first_of_a_pair)
+    review_id, _ = under_way(client, auth_header, session, first_of_a_pair)
     review = session.get(WorkPhase, review_id)
     next(p for p in phases(review.work) if p.sort_order > review.sort_order).is_active = False
     session.commit()

@@ -131,6 +131,14 @@ export interface WorkPhaseAdditionalInfo {
   pending_extension_days?: number;
   /** Days taken beyond the original time limit, whatever extensions allow. */
   days_over_limit?: number;
+  /** Days of dated extensions, across the phases sharing the time limit. */
+  extension_days?: number;
+  /** Days of extensions awaiting approval, across the phases sharing the time limit. */
+  awaiting_extension_days?: number;
+  /** In a legislated phase, the last day its time limit's closing phase can end without another extension. */
+  time_limit_ends?: string | null;
+  /** Extension days the time limit needs if its closing phase ends on its planned end, less those awaiting approval. */
+  planned_extension_days?: number;
   /** Over its original time limit with no Overage Responsibility, as if it ended today. */
   overage_responsibility_needed?: boolean;
   /** On the work's last phase: an extension in the work awaits approval, so the work can't complete yet. */

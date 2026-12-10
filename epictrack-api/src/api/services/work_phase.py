@@ -16,7 +16,7 @@ import functools
 from collections import defaultdict
 from datetime import date, datetime, timezone
 from operator import or_
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Optional, Tuple, Union
 
 from api.insights.utils import get_days_left_subquery, get_days_taken_subquery, get_extension_days_subquery, get_suspended_days_subquery, get_total_days_subquery, get_work_subquery
 from api.models.ea_act import EAAct
@@ -33,7 +33,8 @@ from api.models.work import Work, WorkStateEnum
 from api.models.phase_code import PhaseCode as Phase
 from api.models.work_type import WorkType, WorkTypeEnum
 from api.models.project import Project
-from api.workplan.core.days import TIME_LIMIT_EXTENSION, Milestone, PhaseDays, PhaseFacts, phase_days, shared_days
+from api.workplan.core.days import (
+    TIME_LIMIT_EXTENSION, Milestone, PhaseDays, PhaseFacts, limit_end, phase_days, shared_days)
 from api.workplan.shared_limits import limit_phases, sharing_phases
 from api.workplan.engine import count_basis
 
@@ -46,6 +47,13 @@ def actual_date_at(events: List[Event], position: EventPositionEnum) -> Optional
     found = next(
         (e for e in events if e.event_configuration.event_position == position and e.actual_date is not None), None)
     return found.actual_date.date() if found else None
+
+
+def date_at(events: List[Event], position: EventPositionEnum) -> Optional[date]:
+    """The actual date of the first milestone at this position, else its planned date."""
+    found = next((e for e in events if e.event_configuration.event_position == position), None)
+    day = (found.actual_date or found.anticipated_date) if found else None
+    return day.date() if day else None
 
 
 class WorkPhaseService:  # pylint: disable=too-few-public-methods
@@ -185,6 +193,11 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
             result_item["extension_days_needed"] = days.extension_days_needed if work_phase.legislated else 0
             result_item["pending_extension_days"] = own.pending_extension_days
             result_item["days_over_limit"] = days.days_over_limit
+            result_item["extension_days"] = days.extension_days
+            result_item["awaiting_extension_days"] = days.pending_extension_days
+            result_item["time_limit_ends"], result_item["planned_extension_days"] = (
+                cls.time_limit_end(sharing, events, days.pending_extension_days)
+                if work_phase.legislated else (None, 0))
             result_item["overage_responsibility_needed"] = cls.lacks_overage_responsibility(
                 work_phase, days, shared_responsibilities)
             result_item["shares_time_limit_with"] = [
@@ -335,12 +348,37 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
             start=start, end=end, time_limit=work_phase.number_of_days, planned_days=planned_days,
             day_basis=count_basis(work_phase.day_basis.value), is_current=is_current,
             suspended_since=work_phase.suspended_date.date() if work_phase.is_suspended else None,
-            milestones=[
-                Milestone(e.event_configuration.role, e.actual_date.date() if e.actual_date else None, e.number_of_days)
-                for e in events
-            ],
+            milestones=cls._milestones(events),
         )
         return phase_days(facts, datetime.now(timezone.utc).date())
+
+    @staticmethod
+    def _milestones(events: List[Event]) -> List[Milestone]:
+        return [Milestone(e.event_configuration.role, e.actual_date.date() if e.actual_date else None, e.number_of_days)
+                for e in events]
+
+    @classmethod
+    def time_limit_end(cls, sharing: List[WorkPhase], events: List[Event], awaiting: int) -> Tuple[Optional[date], int]:
+        """When the time limit ends, as the closing check counts it, and the extension days its planned end needs.
+
+        The end is counted from the first phase sharing the limit that isn't complete, from its START's actual or
+        planned date, as if each later phase starts the day after the one before. The days are to the last phase's
+        END, actual or planned, less those awaiting approval.
+        """
+        active = [phase for phase in sharing if phase.is_active]
+        if not active:
+            return None, 0
+        counting = next((phase for phase in active if not phase.is_completed), active[-1])
+        phase_events = cls._filter_sort_events(events, counting)
+        start = date_at(phase_events, EventPositionEnum.START)
+        if start is None:
+            return None, 0
+        days = cls.shared_limit_days(counting, cls.phase_days(counting, phase_events), sharing, events)
+        later = [count_basis(phase.day_basis.value) for phase in active[active.index(counting) + 1:]]
+        ends = limit_end(start, days.time_allowed, count_basis(counting.day_basis.value),
+                         cls._milestones(phase_events), later)
+        end = date_at(cls._filter_sort_events(events, active[-1]), EventPositionEnum.END)
+        return ends, max(0, (end - ends).days - awaiting) if end else 0
 
     @classmethod
     def shared_limit_days(cls, work_phase: WorkPhase, own: Optional[PhaseDays], sharing: List[WorkPhase],

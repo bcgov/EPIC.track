@@ -247,7 +247,8 @@ describe("EventForm", () => {
 
     cy.contains("Anticipated Order Date").should("exist");
     cy.contains("Actual Order Date").should("exist");
-    cy.contains("Current Phase End Date").should("exist");
+    cy.contains("Current Phase End Date").should("not.exist");
+    cy.contains("Number of Days").should("exist");
     cy.contains("Act Section").should("exist");
   });
 
@@ -381,6 +382,116 @@ describe("EventForm", () => {
 
     mountInPhase(datedSuspension, true, null);
     cy.get('[data-cy="suspension-estimate"] input').should("be.disabled");
+  });
+
+  describe("a Time Limit Extension's time limit", () => {
+    const timeLimitExtension = {
+      id: 7,
+      name: "s.38 Extension of Time Limit",
+      event_category_id: EventCategory.EXTENSION,
+      role: "TIME_LIMIT_EXTENSION",
+      multiple_days: false,
+      event_position: EventPosition.INTERMEDIATE,
+    };
+    const overTime = {
+      work_phase: { id: 55, number_of_days: 180, is_completed: false },
+      total_number_of_days: 180,
+      extension_days_needed: 534,
+      planned_extension_days: 9,
+      extension_days: 0,
+      awaiting_extension_days: 0,
+      time_limit_ends: "2026-03-02",
+      shares_time_limit_with: [],
+      shared_time_limit: null,
+    };
+
+    beforeEach(() => {
+      (workPhasesApi.getInfo as any).resolves(overTime);
+      cy.stub(eventsApi, "checkDatePush").as("check").resolves({
+        phase_end_push_required: false,
+        subsequent_event_push_required: false,
+        days_pushed: 9,
+        extension_days_required: 0,
+      });
+    });
+
+    it("starts a new extension with the days its planned end needs, and says what saving moves", () => {
+      cy.stub(eventsApi, "listConfigurations").resolves([
+        timeLimitExtension,
+      ] as any);
+      mountInPhase(undefined, false, null);
+      cy.contains("label", /^Milestone Type/)
+        .parent()
+        .find("input")
+        .first()
+        .click({ force: true })
+        .type("s.38{enter}", { force: true });
+
+      cy.get('input[name="number_of_days"]').should("have.value", "9");
+      cy.get('[data-cy="time-limit"]').should("have.text", "180 days");
+      cy.get('[data-cy="time-limit-ends"]').should("have.text", "02 Mar 2026");
+      cy.get('[data-cy="time-limit-with-extension"]').should(
+        "have.text",
+        "11 Mar 2026",
+      );
+      cy.contains("Leave it empty while the extension awaits approval.").should(
+        "exist",
+      );
+      cy.get('[data-cy="extension-effect"]').should(
+        "have.text",
+        "Awaiting approval: no dates move until its actual order date is entered.",
+      );
+
+      cy.get("#actual_date")
+        .parents(".MuiFormControl-root")
+        .first()
+        .find("button")
+        .click();
+      cy.get('button[role="gridcell"]:not([disabled])').last().click();
+      cy.get('[data-cy="extension-effect"]').should(
+        "have.text",
+        "Saving moves the later planned dates 9 days.",
+      );
+    });
+
+    it("starts a new extension with no days when its planned end is within the time limit", () => {
+      (workPhasesApi.getInfo as any).resolves({
+        ...overTime,
+        planned_extension_days: 0,
+      });
+      cy.stub(eventsApi, "listConfigurations").resolves([
+        timeLimitExtension,
+      ] as any);
+      mountInPhase(undefined, false, null);
+      cy.contains("label", /^Milestone Type/)
+        .parent()
+        .find("input")
+        .first()
+        .click({ force: true })
+        .type("s.38{enter}", { force: true });
+
+      cy.get('[data-cy="time-limit-ends"]').should("exist");
+      cy.get('input[name="number_of_days"]').should("have.value", "");
+    });
+
+    it("leaves the days of an extension already saved, even none", () => {
+      mountInPhase(
+        {
+          ...baseEvent,
+          event_configuration_id: 7,
+          event_configuration: {
+            ...baseEvent.event_configuration,
+            ...timeLimitExtension,
+          },
+          number_of_days: 0,
+        },
+        false,
+        null,
+      );
+
+      cy.get('[data-cy="time-limit-ends"]').should("exist");
+      cy.get('input[name="number_of_days"]').should("have.value", "0");
+    });
   });
 
   describe("a Time Limit Extension's cause", () => {
@@ -863,7 +974,7 @@ describe("EventForm", () => {
       ).should("exist");
       cy.get('[data-cy="overage-extension-summary"]').should(
         "contain.text",
-        "5 days over its time limit",
+        "This legislated phase would end 5 days over its legislated time limit, requiring a Time Limit Extension.",
       );
       cy.contains('[role="dialog"] button', "Add extension and lock").should(
         "be.disabled",
@@ -930,7 +1041,7 @@ describe("EventForm", () => {
         .click();
       cy.get('[data-cy="overage-extension-summary"]').should(
         "contain.text",
-        "awaiting approval will be added first, without a date",
+        "awaiting approval will be added first to this phase, without a date",
       );
       cy.get('[data-cy="overage-act-section"] input')
         .click({ force: true })
@@ -967,6 +1078,39 @@ describe("EventForm", () => {
           );
         });
       });
+    });
+
+    it("shows the time limit, and where the extension takes it", () => {
+      (workPhasesApi.getInfo as any).resolves({
+        work_phase: { id: 55, number_of_days: 180, is_completed: false },
+        total_number_of_days: 180,
+        extension_days: 0,
+        awaiting_extension_days: 0,
+        time_limit_ends: "2026-03-17",
+        shares_time_limit_with: [],
+        shared_time_limit: null,
+      });
+      cy.stub(eventsApi, "listConfigurations").resolves([
+        timeLimitExtension,
+      ] as any);
+
+      mountEnd();
+
+      cy.get('[role="dialog"] [data-cy="time-limit-ends"]').should(
+        "have.text",
+        "17 Mar 2026",
+      );
+      cy.get('[role="dialog"] [data-cy="time-limit-with-extension"]').should(
+        "have.text",
+        "22 Mar 2026",
+      );
+      cy.get('[data-cy="overage-extension-approval"]')
+        .contains("Awaiting approval")
+        .click();
+      cy.contains(
+        '[role="dialog"]',
+        "With this extension, once approved",
+      ).should("exist");
     });
 
     it("adds the extension only once when the END save fails and is retried", () => {
@@ -1116,7 +1260,7 @@ describe("EventForm", () => {
 
       cy.get('[data-cy="overage-extension-summary"]').should(
         "contain.text",
-        "will be added first.",
+        "(the same date as this milestone) will be added first to this phase.",
       );
       cy.get('[data-cy="overage-extension-approval"]').should("not.exist");
       pickDialogResponsibility();

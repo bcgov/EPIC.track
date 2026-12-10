@@ -30,6 +30,9 @@ const groupBy = <T>(arr: T[], fn: (item: T) => any) => {
   }, {});
 };
 
+/** "1 day", "2 days". */
+export const dayCount = (days: number) => `${days} day${days === 1 ? "" : "s"}`;
+
 const capitalizeFirstLetterOfWord = (word: string) => {
   return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
 };

@@ -101,6 +101,30 @@ def under_way(client, auth_header, session, wanted=first_legislated_with_extensi
     return phase.id, SimpleNamespace(id=extension.id, name=extension.name)
 
 
+def first_of_a_pair(work_phases):
+    """The legislated phase whose time limit the next phase shares, with its extension configuration."""
+    return next(((phase, extension_configuration(phase)) for phase, after in zip(work_phases, work_phases[1:])
+                 if phase.legislated and after.shares_previous_time_limit), None)
+
+
+def close_first_of_pair(session, review_id, review_days, gap_days=0):
+    """Close the pair's first phase `review_days` after it started, with the second under way `gap_days` after the next day; returns the second's id."""
+    review = session.get(WorkPhase, review_id)
+    decision = next(p for p in phases(review.work) if p.sort_order > review.sort_order)
+    start, end = boundary(review, EventPositionEnum.START), boundary(review, EventPositionEnum.END)
+    end.actual_date = end.anticipated_date = start.actual_date + timedelta(days=review_days)
+    review.is_completed = True
+    decision_start, decision_end = boundary(decision, EventPositionEnum.START), boundary(decision, EventPositionEnum.END)
+    decision_start.actual_date = decision_start.anticipated_date = end.actual_date + timedelta(days=1 + gap_days)
+    decision_end.anticipated_date = decision_start.actual_date + timedelta(days=3)
+    for event in events(decision):
+        if event.event_configuration.event_position == EventPositionEnum.INTERMEDIATE:
+            event.actual_date = decision_start.actual_date
+    review.work.current_work_phase_id = decision.id
+    session.commit()
+    return decision.id
+
+
 def milestone_request(configuration, planned, actual=None, days=0):
     """Add or save a milestone of this configuration."""
     request = {"name": configuration.name, "event_configuration_id": configuration.id,

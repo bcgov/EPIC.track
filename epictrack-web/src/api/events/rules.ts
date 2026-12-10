@@ -13,7 +13,8 @@ import {
 import EventConfiguration from "models/eventConfiguration";
 import { POSITION_ENUM } from "models/position";
 import { EVENT_STATUS } from "models/taskEvent";
-import { naturalSortCollator } from "utils";
+import { dayCount, naturalSortCollator } from "utils";
+import { DATE_FORMAT } from "constants/application-constant";
 import { EventCategory, EventRole, EventType } from "./ids";
 
 type Config = EventConfiguration | null | undefined;
@@ -177,6 +178,55 @@ export const extensionForOverage = (
   act_section_id: actSectionId,
   reason: reason || undefined,
 });
+
+/** A Time Limit Extension in a legislated phase: its form shows the time limit and when it ends. */
+export const extendsTimeLimit = (
+  config: Config,
+  timeLimitEnds: string | null | undefined,
+) => config?.role === EventRole.TIME_LIMIT_EXTENSION && Boolean(timeLimitEnds);
+
+/** Days saving the extension adds to the time allowed: a dated one already counts, so only a correction's change. */
+export const addedExtensionDays = (days: number, event?: MilestoneEvent) =>
+  event?.actual_date ? days - (event.number_of_days ?? 0) : days;
+
+export const endWithExtension = (
+  timeLimitEnds: string | null | undefined,
+  days: number,
+  event?: MilestoneEvent,
+) =>
+  timeLimitEnds
+    ? Moment(timeLimitEnds)
+        .add(addedExtensionDays(days, event), "days")
+        .format(DATE_FORMAT)
+    : null;
+
+export const daysForEnd = (
+  timeLimitEnds: string,
+  day: string,
+  event?: MilestoneEvent,
+) =>
+  Moment(Moment(day).format(DATE_FORMAT)).diff(Moment(timeLimitEnds), "days") +
+  (event?.actual_date ? (event.number_of_days ?? 0) : 0);
+
+/** What saving the extension moves, from the date check. */
+export const extensionEffect = (
+  dateCheck: MilestoneEventDateCheck | undefined,
+  actualDate: unknown,
+  phaseCompleted: boolean,
+) => {
+  if (phaseCompleted) {
+    return actualDate
+      ? "The phase is complete: the extension adds to its time allowed, and no dates move."
+      : "The phase is complete: once dated, the extension adds to its time allowed, and no dates move.";
+  }
+  if (!actualDate) {
+    return "Awaiting approval: no dates move until its actual order date is entered.";
+  }
+  const days = dateCheck?.days_pushed ?? 0;
+  return days > 0
+    ? `Saving moves the later planned dates ${dayCount(days)}.`
+    : "No other dates move.";
+};
 
 /** The milestone type a suspended phase must add next. */
 export const findResumptionConfiguration = (configs: EventConfiguration[]) =>
