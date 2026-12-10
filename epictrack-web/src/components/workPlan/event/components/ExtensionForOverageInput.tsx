@@ -15,9 +15,12 @@ import {
 import TrackSelect from "../../../shared/TrackSelect";
 import { ListType } from "../../../../models/code";
 import { OverageResponsibilityEnum } from "../../../../models/phaseOverageResponsibilities";
-import { eventsApi } from "api/events";
+import { endWithExtension, eventsApi } from "api/events";
 import OverageResponsibilitySelect from "../../phase/overageResponsibility/OverageResponsibilitySelect";
+import TimeLimitSummary from "./TimeLimitSummary";
+import { WorkPhaseAdditionalInfo } from "../../../../models/work";
 import { showNotification } from "../../../shared/notificationProvider";
+import { dayCount } from "../../../../utils";
 import {
   COMMON_ERROR_MESSAGE,
   MONTH_DAY_YEAR,
@@ -27,6 +30,7 @@ const REASON_MAX_LENGTH = 60;
 
 interface ExtensionForOverageInputProps {
   days: number;
+  phaseInfo?: WorkPhaseAdditionalInfo | null;
   endDate?: string;
   eaActId?: number;
   actSectionId?: number;
@@ -47,6 +51,7 @@ interface ExtensionForOverageInputProps {
 /** The Time Limit Extension a legislated END needs, added in the same step as the END, dated or awaiting approval. */
 const ExtensionForOverageInput = ({
   days,
+  phaseInfo,
   endDate,
   eaActId,
   actSectionId,
@@ -69,16 +74,22 @@ const ExtensionForOverageInput = ({
       .catch(() => showNotification(COMMON_ERROR_MESSAGE, { type: "error" }));
   }, [eaActId]);
 
-  const dayCount = `${days} day${days === 1 ? "" : "s"}`;
   const endDay = Moment(endDate).format(MONTH_DAY_YEAR);
   return (
     <Grid container direction="column" gap={1} sx={{ mt: 2 }}>
+      {phaseInfo?.time_limit_ends && (
+        <TimeLimitSummary
+          info={phaseInfo}
+          newEnd={endWithExtension(phaseInfo.time_limit_ends, days)}
+          awaitingApproval={awaitingApproval}
+        />
+      )}
       <ETParagraph data-cy="overage-extension-summary">
-        This legislated phase would end {dayCount} over its time limit, and the
-        law requires a Time Limit Extension that covers it.{" "}
+        This legislated phase would end {dayCount(days)} over its legislated
+        time limit, requiring a Time Limit Extension.{" "}
         {awaitingApproval
-          ? `A ${days}-day extension awaiting approval will be added first, without a date. Enter its actual date once it's approved.`
-          : `A ${days}-day extension dated ${endDay} will be added first.`}
+          ? `A ${days}-day extension awaiting approval will be added first to this phase, without a date. Enter its actual date once it's approved.`
+          : `A ${days}-day extension dated ${endDay} (the same date as this milestone) will be added first to this phase.`}
       </ETParagraph>
       {allowAwaitingApproval && (
         <RadioGroup

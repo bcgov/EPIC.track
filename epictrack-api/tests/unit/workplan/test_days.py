@@ -19,7 +19,7 @@ import pytest
 from api.workplan.core import template as tpl
 from api.workplan.core.days import (
     TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION, Milestone, PhaseDays, PhaseFacts, deadline,
-    phase_days, running_suspension, shared_days, shared_limit)
+    limit_end, phase_days, running_suspension, shared_days, shared_limit)
 
 START = date(2026, 1, 1)
 TODAY = date(2026, 1, 31)
@@ -161,6 +161,32 @@ def test_a_deadline_counts_suspended_days_and_a_running_suspension_s_estimate():
     assert deadline(START, 30, tpl.DAY_ZERO, [_suspension(6, None)]) == _day(30)
 
 
+@pytest.mark.parametrize("day_basis, last_day", [(tpl.DAY_ZERO, 30), (tpl.DAY_ONE, 29)])
+def test_closing_on_the_time_limit_s_end_is_on_time_and_the_next_day_is_over(day_basis, last_day):
+    """The end counts as the closing check does: by the phase's day basis, with the days suspended added."""
+    milestones = [_extension(5), _suspension(3, _day(4)), _resumption(3, _day(7))]
+
+    end = limit_end(START, 35, day_basis, milestones)
+
+    def over(closing):
+        facts = PhaseFacts(start=START, end=closing, time_limit=30, day_basis=day_basis, milestones=milestones)
+        return phase_days(facts, TODAY).days_over
+
+    assert end == _day(last_day + 5 + 3)
+    assert (over(end), over(end + timedelta(days=1))) == (0, 1)
+
+
+def test_the_time_limit_s_end_counts_a_running_suspension_s_estimate():
+    """It's expected to last that long; an undated extension, awaiting approval, adds nothing."""
+    assert limit_end(START, 30, tpl.DAY_ZERO, [_suspension(6, _day(15)), _extension(9, None)]) == _day(36)
+
+
+@pytest.mark.parametrize("later, last_day", [([tpl.DAY_ONE], 60), ([tpl.DAY_ZERO], 61), ([], 60)])
+def test_a_shared_limit_ends_where_its_last_phase_can_close(later, last_day):
+    """Counted from the first phase, each later one starting the next day; a Day Zero phase doesn't count that day."""
+    assert limit_end(START, 60, tpl.DAY_ZERO, [], later) == _day(last_day)
+
+
 def test_a_resumption_ends_the_suspension_before_it():
     """Each suspension pairs with the next resumption by date, even one on the same day."""
     same_day = [_resumption(0, _day(5)), _suspension(4, _day(5))]
@@ -231,6 +257,16 @@ def test_the_split_between_the_two_phases_doesn_t_matter():
 
     assert (decision.time_allowed, decision.days_over, decision.days_over_limit) == (10, 0, 0)
     assert decision.extension_days_needed == 0
+
+
+@pytest.mark.parametrize("review_taken", [20, 50, 59])
+def test_the_pair_s_decision_can_close_on_the_end_counted_from_the_review(review_taken):
+    """Wherever the review ends, a decision closing on the pair's end is on time, and a day later is over."""
+    end = limit_end(START, REVIEW_LIMIT + DECISION_LIMIT, tpl.DAY_ZERO, [], [tpl.DAY_ONE])
+    on_time = (end - _day(review_taken + 1)).days + 1
+
+    assert (shared_days(_pair(review_taken, on_time), 1).days_over,
+            shared_days(_pair(review_taken, on_time + 1), 1).days_over) == (0, 1)
 
 
 def test_the_first_phase_never_needs_an_extension_even_past_the_whole_limit():

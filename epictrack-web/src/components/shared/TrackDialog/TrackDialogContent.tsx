@@ -48,6 +48,9 @@ const TrackDialogContent: FC<TrackDialogContentProps> = ({
         width: "100%",
         height: "100%",
         maxHeight: "100%",
+        // Lets it shrink to the dialog's height, so only DialogContent scrolls.
+        minHeight: 0,
+        boxSizing: "border-box",
         backgroundColor: Palette.neutral.bg.light,
         border: `1px solid ${Palette.neutral.bg.dark}`,
         borderRadius: "4px",
@@ -64,6 +67,7 @@ const TrackDialogContent: FC<TrackDialogContentProps> = ({
             flexDirection: "column",
             width: "100%",
             height: "100%",
+            boxSizing: "border-box",
             pt: "1rem",
             pr: "1rem",
           }}

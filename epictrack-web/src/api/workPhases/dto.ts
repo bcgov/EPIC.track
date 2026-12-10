@@ -77,6 +77,11 @@ export interface TrackWorkPhaseInfoDto {
   extension_days_needed: number;
   pending_extension_days: number;
   days_over_limit: number;
+  extension_days: number;
+  awaiting_extension_days: number;
+  /** A date ("YYYY-MM-DD"), or null outside a legislated phase. */
+  time_limit_ends: string | null;
+  planned_extension_days: number;
   overage_responsibility_needed: boolean;
   extension_awaiting_approval?: boolean;
   shares_time_limit_with: string[];

@@ -12,16 +12,21 @@ import { EVENT_STATUS } from "models/taskEvent";
 import { EventCategory, EventRole, EventType } from "../ids";
 import {
   DECISION_MAKER_POSITION_IDS,
+  addedExtensionDays,
   calendarIconKey,
   canChangeRecord,
   canDeleteRow,
   compareEventRows,
   completesWork,
   dateLabels,
+  daysForEnd,
   defaultAnticipatedDate,
+  endWithExtension,
   eventInputs,
+  extendsTimeLimit,
   extensionAwaitingApproval,
   extensionDaysRequired,
+  extensionEffect,
   extensionForOverage,
   findResumptionConfiguration,
   findTimeLimitExtensionConfiguration,
@@ -202,6 +207,75 @@ describe("event rules", () => {
     ).to.equal(true);
     expect(overageResponsibilityRequired(check)).to.equal(false);
     expect(overageResponsibilityRequired(undefined)).to.equal(false);
+  });
+
+  it("shows the time limit only for a Time Limit Extension in a legislated phase", () => {
+    expect(extendsTimeLimit(timeLimitExtension, "2026-03-02")).to.equal(true);
+    expect(extendsTimeLimit(timeLimitExtension, null)).to.equal(false);
+    expect(extendsTimeLimit(timeLimitExtension, undefined)).to.equal(false);
+    // A PCP Time Limit Extension or an Interregnum has no role.
+    expect(extendsTimeLimit(extension, "2026-03-02")).to.equal(false);
+  });
+
+  it("moves the time limit's end by the days the save adds", () => {
+    const ends = "2026-03-02";
+    const awaiting = {
+      ...milestone(timeLimitExtension),
+      number_of_days: 5,
+    } as MilestoneEvent;
+    const dated = {
+      ...awaiting,
+      actual_date: "2026-02-20T08:00:00.000Z",
+    } as MilestoneEvent;
+
+    expect(addedExtensionDays(11)).to.equal(11);
+    expect(addedExtensionDays(11, awaiting)).to.equal(11);
+    // A dated one already counts, so a correction adds only its change.
+    expect(addedExtensionDays(8, dated)).to.equal(3);
+    expect(addedExtensionDays(5, dated)).to.equal(0);
+
+    expect(endWithExtension(ends, 11)).to.equal("2026-03-13");
+    expect(endWithExtension(ends, 11, awaiting)).to.equal("2026-03-13");
+    expect(endWithExtension(ends, 8, dated)).to.equal("2026-03-05");
+    expect(endWithExtension(ends, 2, dated)).to.equal("2026-02-27");
+    expect(endWithExtension(null, 11)).to.equal(null);
+
+    expect(daysForEnd(ends, "2026-03-13")).to.equal(11);
+    expect(daysForEnd(ends, "2026-03-13", awaiting)).to.equal(11);
+    expect(daysForEnd(ends, "2026-03-05", dated)).to.equal(8);
+  });
+
+  it("says what saving an extension does", () => {
+    const check = {
+      phase_end_push_required: false,
+      subsequent_event_push_required: false,
+      days_pushed: 0,
+      extension_days_required: 0,
+    };
+    const pushes = (days: number) => ({ ...check, days_pushed: days });
+    const dated = "2026-03-01T08:00:00.000Z";
+
+    expect(extensionEffect(pushes(30), null, false)).to.equal(
+      "Awaiting approval: no dates move until its actual order date is entered.",
+    );
+    expect(extensionEffect(pushes(30), dated, true)).to.equal(
+      "The phase is complete: the extension adds to its time allowed, and no dates move.",
+    );
+    expect(extensionEffect(check, null, true)).to.equal(
+      "The phase is complete: once dated, the extension adds to its time allowed, and no dates move.",
+    );
+    expect(extensionEffect(pushes(30), dated, false)).to.equal(
+      "Saving moves the later planned dates 30 days.",
+    );
+    expect(extensionEffect(pushes(1), dated, false)).to.equal(
+      "Saving moves the later planned dates 1 day.",
+    );
+    expect(extensionEffect(check, dated, false)).to.equal(
+      "No other dates move.",
+    );
+    expect(extensionEffect(undefined, dated, false)).to.equal(
+      "No other dates move.",
+    );
   });
 
   it("reads whether the END completes the work, and whether an extension holds it up", () => {

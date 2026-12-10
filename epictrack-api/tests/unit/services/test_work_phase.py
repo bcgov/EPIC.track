@@ -194,9 +194,10 @@ class TestSaveNotes:
         assert result == mock_phase
 
 
-def _milestone(position=EventPositionEnum.INTERMEDIATE, role=None, actual_date=None, number_of_days=0):
+def _milestone(position=EventPositionEnum.INTERMEDIATE, role=None, actual_date=None, number_of_days=0,
+               anticipated_date=None):
     """A phase event as the day counts read it."""
-    event = MagicMock(actual_date=actual_date, number_of_days=number_of_days)
+    event = MagicMock(actual_date=actual_date, anticipated_date=anticipated_date, number_of_days=number_of_days)
     event.event_configuration.event_position = position
     event.event_configuration.role = role
     return event

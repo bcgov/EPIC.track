@@ -145,14 +145,22 @@ def shared_days(members: Sequence[Tuple[Optional[PhaseDays], int]], index: int) 
 
 
 def deadline(start: date, time_limit: int, day_basis: str, milestones: List[Milestone]) -> date:
-    """A legislated phase's END: its start plus the time allowed and the days suspended, less Day One's start day.
+    """A legislated phase's END: its start plus the time allowed and the days suspended, less Day One's start day."""
+    return limit_end(start, time_limit + _dated_days(milestones, TIME_LIMIT_EXTENSION), day_basis, milestones)
 
-    A suspension's days are on the resumption that ends it; until then, its own days are the estimate.
+
+def limit_end(start: date, time_allowed: int, day_basis: str, milestones: List[Milestone],
+              later_bases: Sequence[str] = ()) -> date:
+    """The last day a time limit's phase can close without an extension, counted as the closing check counts it.
+
+    A suspension's days are on the resumption that ends it; until then, its own days are the estimate. Each later
+    phase sharing the limit starts the day after the one before, and only a Day One phase counts that day.
     """
     running = running_suspension(milestones)
-    days = (time_limit + _dated_days(milestones, TIME_LIMIT_EXTENSION) + _dated_days(milestones, TIME_LIMIT_RESUMPTION)
+    days = (time_allowed + _dated_days(milestones, TIME_LIMIT_RESUMPTION)
             + (running.number_of_days or 0 if running else 0))
-    return start + timedelta(days=days - (1 if day_basis == tpl.DAY_ONE else 0))
+    uncounted = sum(1 for basis in later_bases if basis != tpl.DAY_ONE)
+    return start + timedelta(days=days + uncounted - (1 if day_basis == tpl.DAY_ONE else 0))
 
 
 def running_suspension(milestones: List[Milestone]) -> Optional[Milestone]:

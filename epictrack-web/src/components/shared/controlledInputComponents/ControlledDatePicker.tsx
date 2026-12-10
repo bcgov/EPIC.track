@@ -8,6 +8,8 @@ type ControlledDatePickerProps = {
   name: string;
   defaultValue?: any;
   disabled?: boolean;
+  /** Shown below the input while it has no error. */
+  helperText?: string;
   datePickerProps?: {
     placeholder?: string;
     referenceDate?: dayjs.Dayjs;
@@ -30,6 +32,7 @@ const ControlledDatePicker: React.FC<ControlledDatePickerProps> = ({
   datePickerSlotProps,
   defaultValue,
   disabled,
+  helperText,
 }) => {
   const { control } = useFormContext();
   return (
@@ -44,7 +47,7 @@ const ControlledDatePicker: React.FC<ControlledDatePickerProps> = ({
               id: name,
               error: !!error,
               placeholder: datePickerProps?.placeholder || DATE_FORMAT,
-              helperText: error?.message || "",
+              helperText: error?.message || helperText || "",
               ...datePickerSlotProps,
             },
           }}
