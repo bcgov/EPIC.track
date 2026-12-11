@@ -75,6 +75,10 @@ class PlanPhase:  # pylint: disable=too-many-instance-attributes
     # The basis days are counted on, when it isn't the one the phase's END was planned on.
     count_basis: Optional[str] = None
     suspended_since: Optional[date] = None
+    # Shares the nearest earlier legislated phase's time limit; the last phase sharing one closes it.
+    shares_previous_time_limit: bool = False
+    # The time limits of skipped phases that shared this one's, which still count.
+    skipped_time_limit: int = 0
 
 
 @dataclass

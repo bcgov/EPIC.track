@@ -43,6 +43,7 @@ from api.workplan.core.effects import ADD_OCCURRENCE, ADD_PHASES, PhaseToAdd, Pl
 from api.workplan.core.new_work import PlannedPhase, plan_phase
 from api.workplan.core.work_plan import Key, PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan
 from api.workplan.engine import count_basis
+from api.workplan.shared_limits import limit_phases, sharing_phases
 from api.workplan.template_repository import Lineage, TemplateRepository
 from api.workplan.work_gateway import WorkGateway
 
@@ -67,9 +68,8 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
     def load(work_id: int) -> WorkPlan:
         """Return the work's plan: its active regular phases, their milestones, and the calendar entries."""
         work = db.session.get(Work, work_id)
-        phases = WorkPhase.query.filter_by(
-            work_id=work_id, is_active=True, is_deleted=False, visibility=PhaseVisibilityEnum.REGULAR,
-        ).order_by(WorkPhase.sort_order).all()
+        visible = limit_phases(work_id)
+        phases = [phase for phase in visible if phase.is_active]
         plan_phases = {
             phase.id: PlanPhase(
                 id=phase.id, time_limit=phase.number_of_days or 0, day_basis=phase.day_basis.value,
@@ -80,6 +80,7 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
             )
             for phase in phases
         }
+        _share_time_limits(visible, plan_phases)
         events = Event.query.join(EventConfiguration).filter(
             Event.work_id == work_id, Event.is_active.is_(True), Event.is_deleted.is_(False),
             EventConfiguration.is_active.is_(True), EventConfiguration.work_phase_id.in_(list(plan_phases)),
@@ -472,6 +473,20 @@ def _reshape(changes: Changeset, occurrences: Dict[Key, int]):
         configuration.anchor_configuration_id = configuration.parent_id = anchor_id
         configuration.anchor_point, configuration.offset_days = AnchorPoint.START, offset
         configuration.start_at = str(offset)
+
+
+def _share_time_limits(visible: List[WorkPhase], plan_phases: Dict[int, PlanPhase]):
+    """Mark which plan phases share a time limit; the plan has only active phases, so the last carries skipped days."""
+    for phase in visible:
+        sharing = sharing_phases(phase, visible)
+        if len(sharing) < 2 or sharing[0] is not phase:
+            continue
+        active = [plan_phases[member.id] for member in sharing if member.id in plan_phases]
+        for position, member in enumerate(active):
+            member.shares_previous_time_limit = position > 0
+        if active:
+            active[-1].skipped_time_limit = sum(
+                member.number_of_days or 0 for member in sharing if member.id not in plan_phases)
 
 
 def _anchor(event: Event, configuration: EventConfiguration, by_configuration: Dict[int, int]) -> Optional[int]:

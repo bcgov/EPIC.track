@@ -15,12 +15,12 @@
 import copy
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Callable, Dict, List, Optional, Set
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from . import template as tpl
 from .days import (
-    TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION, Milestone, deadline, running_suspension,
-    suspension_pairs)
+    TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION, Milestone, PhaseDays, PhaseFacts, limit_end,
+    phase_days, running_suspension, shared_days, shared_limit, suspension_pairs)
 from .effects import OutcomeEffects, PlanEffect
 from .work_plan import (  # noqa: F401 (ChangeRefusedError and Addition are imported from here)
     Addition, ChangeRefusedError, Key, PlanCalendarEntry, PlanMilestone, PlanPhase, WorkPlan, order_key)
@@ -133,6 +133,7 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
         self.phase: Optional[PlanPhase] = None
         self.old_deadline: Optional[date] = None
         self.old_deadlines: Set[Optional[date]] = set()
+        self.held: Dict[int, Tuple[Key, bool]] = {}
         self.recording = self.aligning = False
         if request.milestone_id is None:
             return
@@ -140,7 +141,8 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
                            plan.milestones[request.milestone_id].phase_id)
         # Taken before an addition goes in, so a new extension moves the deadline.
         self.old_deadline = self._deadline(phase)
-        self.old_deadlines = {self.old_deadline, self._deadline(phase, phase.day_basis)}
+        self.old_deadlines = {self.old_deadline, self._deadline(phase, planned=True)}
+        self.held = self._on_shared_deadlines()
         if request.adding:
             self._insert(copy.deepcopy(request.adding))
         self.milestone = plan.milestones[request.milestone_id]
@@ -161,6 +163,7 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
         milestone, request = self.milestone, self.request
         if request.deleting:
             self._delete(self.plan.phases.index(self.phase))
+            self._hold_shared_deadlines()
             self._settle()
             return
         self._check_request()
@@ -192,6 +195,7 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
                 self._push(later, self.days_moved)
         if request.effects:
             self._apply_effects()
+        self._hold_shared_deadlines()
         self._date_children()
         self._settle()
 
@@ -312,12 +316,73 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
             and _order(m) > _order(milestone) and not (m.position == tpl.END and self.phase.legislated)
         ]
 
-    def _deadline(self, phase: PlanPhase, day_basis: Optional[str] = None) -> Optional[date]:
-        start = self.plan.boundary(phase, tpl.START)
-        if not phase.legislated or start is None:
+    def _deadline(self, phase: PlanPhase, planned: bool = False) -> Optional[date]:
+        """The shared limit's end for the phase closing it, else the phase's own; `planned` counts by its END's basis."""
+        if not phase.legislated or self.plan.boundary(phase, tpl.START) is None:
             return None
-        return deadline(start.date, phase.time_limit, day_basis or phase.count_basis or phase.day_basis,
-                        self._facts(phase))
+        sharing = self._sharing(phase)
+        return self._limit_end(sharing if phase is sharing[-1] else [phase], planned)
+
+    def _sharing(self, phase: PlanPhase) -> List[PlanPhase]:
+        """The phases sharing this phase's time limit, in order, or just the phase."""
+        phases = self.plan.phases
+        flags = [(p.legislated, p.shares_previous_time_limit) for p in phases]
+        return [phases[i] for i in shared_limit(flags, phases.index(phase))]
+
+    def _limit_end(self, sharing: List[PlanPhase], planned: bool) -> Optional[date]:
+        """The last day the time limit allows, counted as the extension form counts it (`time_limit_end`)."""
+        def basis(phase: PlanPhase) -> str:
+            return phase.day_basis if planned else phase.count_basis or phase.day_basis
+        counting = next((phase for phase in sharing if not self._ended(phase)), sharing[-1])
+        start = self.plan.boundary(counting, tpl.START)
+        if start is None:
+            return None
+        index = sharing.index(counting)
+        members = [(self._counted(phase, basis(phase)), phase.time_limit + phase.skipped_time_limit)
+                   for phase in sharing]
+        return limit_end(start.date, shared_days(members, index).time_allowed, basis(counting),
+                         self._facts(counting), [basis(phase) for phase in sharing[index + 1:]])
+
+    def _counted(self, phase: PlanPhase, basis: str) -> PhaseDays:
+        """The phase's days: what an ended phase took, and the extensions dated in it."""
+        start, end = self.plan.boundary(phase, tpl.START), self.plan.boundary(phase, tpl.END)
+        done = self._ended(phase) and start is not None and end is not None
+        facts = PhaseFacts(start=start.date if done else None, end=end.date if done else None,
+                           time_limit=phase.time_limit, day_basis=basis, milestones=self._facts(phase))
+        return phase_days(facts, self.today)
+
+    def _on_shared_deadlines(self) -> Dict[int, Tuple[Key, bool]]:
+        """For each phase closing a shared time limit with its END planned on the deadline: the END, and which count."""
+        held = {}
+        for phase in self.plan.phases:
+            sharing, end = self._sharing(phase), self.plan.boundary(phase, tpl.END)
+            if len(sharing) < 2 or phase is not sharing[-1] or end is None or end.actual:
+                continue
+            planned = next((p for p in (False, True) if self._deadline(phase, p) == end.anticipated), None)
+            if planned is not None:
+                held[phase.id] = (end.id, planned)
+        return held
+
+    def _hold_shared_deadlines(self):
+        """A shared limit's closing END that was on its deadline stays on it, and planned milestones after it come to it.
+
+        Not when the deadline falls before the phase starts, or the Lead moved the END.
+        """
+        for index, phase in enumerate(self.plan.phases):
+            held, end = self.held.get(phase.id), self.plan.boundary(phase, tpl.END)
+            if held is None or end is None or end.id != held[0] or end.actual or end is self.milestone:
+                continue
+            target, start = self._deadline(phase, held[1]), self.plan.boundary(phase, tpl.START)
+            if target is None or target == end.anticipated or (start is not None and target < start.date):
+                continue
+            days = (target - end.anticipated).days
+            self._move(end, days)
+            self._end_set(index, days)
+            for milestone in (self.plan.milestones[i] for i in phase.milestone_ids):
+                if (milestone.position == tpl.INTERMEDIATE and milestone.in_cascade and milestone.anchor_id is None
+                        and milestone.actual is None and milestone.anticipated > target):
+                    milestone.anticipated = target
+                    self.moved.add(milestone.id)
 
     def _move(self, milestone: PlanMilestone, days: int):
         if days and milestone.actual is None:
@@ -488,7 +553,8 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
             if phase.end < phase.start and phase.id not in self.inverted_before:
                 raise ChangeRefusedError("A phase's end can't come before its start.")
             end = self.plan.boundary(phase, tpl.END)
-            phase_deadline = self._deadline(phase)
+            # Only the phase closing a time limit is held to it; an earlier phase sharing it can use more than its share.
+            phase_deadline = self._deadline(phase) if phase is self._sharing(phase)[-1] else None
             if phase_deadline and end and end.actual is None and end.anticipated > phase_deadline:
                 self.past_deadline = True
         for index, phase in enumerate(self.plan.phases):

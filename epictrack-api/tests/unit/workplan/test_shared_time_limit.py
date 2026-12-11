@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Two phases sharing one legislated time limit: only the pair's total days count."""
-from datetime import timedelta
+from datetime import date, timedelta
 from http import HTTPStatus
 from unittest.mock import patch
 
@@ -24,6 +24,7 @@ from api.services.event import EventService
 from api.services.phase_overage_responsibility_service import PhaseOverageResponsibilityService
 from api.workplan import engine
 from api.workplan.shared_limits import sharing_phases
+from api.workplan.work_plan_repository import WorkPlanRepository
 from tests.unit.workplan.work_plan_api import (
     DAYS_LATE, add, boundary, check, close_first_of_pair, create_work, end_request, events, extension_configuration,
     first_of_a_pair, milestone_request, phase_status, phases, record_responsibility, save, under_way)
@@ -32,6 +33,7 @@ from tests.utilities.migrations import load_migration
 MIGRATION = "0fa5e7fdf8af_share_time_limits_across_split_phases.py"
 # Project Notification's Review and Decision share 60 days.
 REVIEW_LIMIT, SHARED_LIMIT = 56, 60
+EARLY, GAP = 20, 6
 
 
 def _decision_under_way(client, auth_header, session, review_days):
@@ -325,3 +327,63 @@ def test_the_pair_s_closing_check_reads_the_work_s_milestones_once(client, auth_
 
     assert reads.call_count == 1
     assert needs["extension_days_required"] > 0
+
+
+@pytest.mark.usefixtures("v2")
+def test_v2_plans_the_decision_from_what_the_shared_limit_leaves_it(client, auth_header, session):
+    """A review closing late leaves the decision's END where the shared limit ends, as the extension form shows it."""
+    review_id, _ = under_way(client, auth_header, session, first_of_a_pair)
+    review = session.get(WorkPhase, review_id)
+    decision_id = next(p.id for p in phases(review.work) if p.sort_order > review.sort_order)
+    planned = boundary(session.get(WorkPhase, decision_id), EventPositionEnum.END).anticipated_date
+    end = boundary(review, EventPositionEnum.END)
+    end_id, request = end.id, end_request(end, end.anticipated_date + timedelta(days=DAYS_LATE))
+
+    assert save(client, auth_header, session, end_id, request).status_code == HTTPStatus.OK
+    decision_end = boundary(session.get(WorkPhase, decision_id), EventPositionEnum.END).anticipated_date
+    ends = phase_status(client, auth_header, session, decision_id)["time_limit_ends"]
+
+    assert decision_end == planned
+    assert decision_end.date() == date.fromisoformat(ends)
+
+
+@pytest.mark.usefixtures("v2")
+@pytest.mark.parametrize("gap_days", [0, GAP], ids=["next day", "after a gap"])
+def test_v2_warns_past_the_same_end_the_extension_form_shows(client, auth_header, session, gap_days):
+    """The decision's END on the form's "Time limit ends" day isn't past the deadline, and a day later is."""
+    review_id, _ = under_way(client, auth_header, session, first_of_a_pair)
+    decision_id = close_first_of_pair(session, review_id, EARLY, gap_days=gap_days)
+    ends = date.fromisoformat(phase_status(client, auth_header, session, decision_id)["time_limit_ends"])
+    decision = session.get(WorkPhase, decision_id)
+    end, start = boundary(decision, EventPositionEnum.END), boundary(decision, EventPositionEnum.START).actual_date
+    end_id, name, configuration_id = end.id, end.name, end.event_configuration_id
+    requests = [{"name": name, "event_configuration_id": configuration_id, "anticipated_date": (
+        start + timedelta(days=(ends - start.date()).days + late)).isoformat()} for late in (0, 1)]
+
+    warnings = [check(client, auth_header, session, request, end_id).get("phase_end_push_required")
+                for request in requests]
+
+    assert warnings == [False, True]
+
+
+def test_the_plan_keeps_a_skipped_phase_s_days_in_the_limit_it_shared(client, auth_header, session):
+    """A skipped phase isn't in the plan, so the phase left with the shared limit carries its days."""
+    work = _notification(client, auth_header, session, "Skipped phases")
+    _, review, decision = phases(work)
+    ids = (review.id, decision.id)
+
+    def settings():
+        plan = WorkPlanRepository.load(work.id)
+        return {p.id: (p.shares_previous_time_limit, p.skipped_time_limit) for p in plan.phases if p.id in ids}
+
+    shared = settings()
+    decision.is_active = False
+    session.commit()
+    review_alone = settings()
+    decision.is_active, review.is_active = True, False
+    session.commit()
+    decision_alone = settings()
+
+    assert shared == {review.id: (False, 0), decision.id: (True, 0)}
+    assert review_alone == {review.id: (False, SHARED_LIMIT - REVIEW_LIMIT)}
+    assert decision_alone == {decision.id: (False, REVIEW_LIMIT)}
