@@ -20,8 +20,8 @@ into the past.
 """
 import copy
 from dataclasses import dataclass, field
-from datetime import date, timedelta
-from typing import Dict, List, Optional, Set
+from datetime import date
+from typing import Dict, List, Optional, Set, Tuple
 
 from . import template as tpl
 from .change import ChangeRequest, Changeset, _Planner
@@ -95,7 +95,7 @@ class _Replanner(_Planner):
             return
         moving = [milestone for milestone in (self.plan.milestones[i] for i in phase.milestone_ids)
                   if milestone.anchor_id is None and milestone.in_cascade and milestone.actual is None]
-        if self._crosses_today(moving, shift):
+        if self._crosses_today(index, moving, shift):
             # Only closing a gap moves dates earlier. Usually the work paused, and the Lead knows when it resumes.
             self.gaps_left.add(phase.id)
             return
@@ -104,22 +104,34 @@ class _Replanner(_Planner):
             self._move(milestone, shift)
             self._because(milestone.id, FOLLOWS_PREVIOUS_PHASE)
 
-    def _crosses_today(self, moving: List[PlanMilestone], shift: int) -> bool:
+    def _crosses_today(self, index: int, moving: List[PlanMilestone], shift: int) -> bool:
         """Whether the move takes a planned date from today or later into the past, counting what's dated from it."""
-        dates = {milestone.id: milestone.anticipated + timedelta(days=shift) for milestone in moving}
+        # Compared with the gap left as it is: a stale date whose anchor moves anyway is re-dated either way.
+        keys = [milestone.id for milestone in moving]
+        left = copy.deepcopy(self).finish_phase(index, keys, 0)
+        closed = copy.deepcopy(self).finish_phase(index, keys, shift)
+        return any(day >= self.today > closed[key] for key, day in left.items())
+
+    def finish_phase(self, index: int, keys: List[Key], shift: int) -> Dict[Tuple[str, Key], date]:
+        """Finish the phase as run() would; the planned dates of these milestones and what's dated from them."""
+        phase = self.plan.phases[index]
+        for key in keys:
+            self._move(self.plan.milestones[key], shift)
+        self._day_one_end(phase)
+        self._pull_inside(phase, children=False)
+        self._date_children()
+        self._pull_inside(phase, children=True)
+        dated = set(keys)
         grown = True
         while grown:
             grown = False
             for child in self.plan.milestones.values():
-                if child.anchor_id in dates and child.id not in dates and child.actual is None:
-                    anchor = self.plan.milestones[child.anchor_id]
-                    dates[child.id] = self._anchored(anchor, child.anchor_point, child.offset_days, dates[anchor.id])
+                if child.anchor_id in dated and child.id not in dated and child.actual is None:
+                    dated.add(child.id)
                     grown = True
-        planned = [(self.plan.milestones[key].anticipated, day) for key, day in dates.items()]
-        planned += [(entry.anticipated, self._anchored(self.plan.milestones[entry.anchor_id], entry.anchor_point,
-                                                       entry.offset_days, dates[entry.anchor_id]))
-                    for entry in self.plan.calendar if entry.anchor_id in dates]
-        return any(old >= self.today > new for old, new in planned)
+        dates = {("milestone", key): self.plan.milestones[key].anticipated for key in dated}
+        dates.update({("calendar", entry.id): entry.anticipated for entry in self.plan.calendar if entry.anchor_id in dated})
+        return dates
 
     def _day_one_end(self, phase: PlanPhase):
         """A Day One END that v1 planned on the Day Zero deadline moves to the Day One one."""

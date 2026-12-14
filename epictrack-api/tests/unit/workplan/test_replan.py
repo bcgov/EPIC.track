@@ -173,6 +173,34 @@ def test_a_child_or_calendar_entry_that_would_cross_into_the_past_keeps_the_gap(
     assert _planned(replan(with_child, _day(48)).changes) == {21: 11, 25: 43, 29: 71}
 
 
+def test_a_stale_child_or_calendar_entry_that_is_re_dated_anyway_does_not_keep_an_overlap():
+    """v1 left them on old dates; the Day One END and the pull inside move them into the past either way."""
+    child = _milestone(25, 2, 200, anchor_id=21, offset_days=5)
+    plan = _work(_phase(1, 0, 30, basis=tpl.DAY_ZERO),
+                 _phase(2, 30, 60, limit=30, basis=tpl.DAY_ONE, milestones=[child]),
+                 calendar=[PlanCalendarEntry(91, 29, tpl.END, 5, _day(200))])
+
+    result = replan(plan, _day(100))
+
+    assert _planned(result.changes) == {21: 31, 25: 36}
+    assert result.changes.calendar == {91: _day(65)}
+    assert result.notes == []
+
+
+def test_a_stale_child_or_calendar_entry_that_would_otherwise_stay_ahead_keeps_the_gap():
+    """Left alone it keeps its date from today on, so closing the gap would take it into the past."""
+    child = _milestone(25, 2, 200, anchor_id=21, offset_days=5)
+    with_child = _work(_phase(1, 0, 10, basis=tpl.DAY_ZERO), _phase(2, 50, 300, basis=tpl.DAY_ZERO, milestones=[child]))
+    with_entry = _work(_phase(1, 0, 10, basis=tpl.DAY_ZERO), _phase(2, 50, 300, basis=tpl.DAY_ZERO),
+                       calendar=[PlanCalendarEntry(91, 21, tpl.START, 5, _day(200))])
+
+    for plan in (with_child, with_entry):
+        result = replan(plan, _day(100))
+        assert (_planned(result.changes), result.changes.calendar) == ({}, {})
+        assert result.notes == [f"'Start 2' ({_day(50)}) isn't the day after 'End 1' ({_day(10)}). "
+                                "Closing the gap would move planned dates into the past."]
+
+
 def test_planned_milestones_outside_their_phase_move_to_its_nearer_end():
     """A child that its anchor's new date still leaves outside is pulled in too."""
     plan = _work(_phase(1, 0, 30, basis=tpl.DAY_ZERO, milestones=[
