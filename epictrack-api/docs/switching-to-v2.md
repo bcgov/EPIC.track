@@ -24,19 +24,39 @@ Running it again changes nothing.
 
 ## Steps
 
-Run the commands in the API pod: `oc exec deploy/<api deployment> -- sh -c 'cd /opt/app-root && FLASK_APP=manage.py flask <command>'`.
+Run each command in a one-off pod with the API's image and settings, not in the serving API pod:
+
+```sh
+oc debug deploy/epictrack-api -n <namespace> -- sh -c 'cd /opt/app-root && FLASK_APP=manage.py flask <command>'
+```
+
+A command run with `oc exec` shares the API container's memory limit: on dev, `backfill-works` ran it out of memory and restarted the API. The debug pod isn't behind the service, and it's removed when the command ends. It first runs the API's `pre-hook` init container (`flask db upgrade`), so start one only once step 1's deploy has migrated the database.
 
 1. Deploy a release with these commands. The environment is still on v1.
-2. Backfill: `flask backfill-works` brings every work's v2 settings, then its outcome effects, up to date. The re-plan reads the settings, such as each phase's day basis, and the backfill moves no dates.
-3. Preview: `flask replan-works`. It lists each date that would change, by Lead and work, with the rule that moves it, and writes nothing. `--work-ids 1,2` limits it to some works. Share the preview with the Leads if they want to review it.
-4. Apply: `flask replan-works --apply`, and keep the output. It's the record of the old dates, along with the `_history` tables. Each work is saved in its own transaction, and its changes are sent to DEMI.
-5. Switch: set `phaseEngine: v2` in the environment's values, and roll out.
-6. Preview again. It should show nothing to re-plan: a date v1 saved between steps 4 and 5 may have planned a new Day Zero END, and `--apply` fixes it.
+2. Before anything is written:
+   - Take a `pg_dump` of the database.
+   - Check whether the DEMI push is on. It needs all three of:
+     - `DEMI_PUSH_URL` and `DEMI_PUSH_KEY` among the deployment's settings (`oc get deploy/epictrack-api -n <namespace> -o jsonpath='{.spec.template.spec.containers[0].env[*].name}'`);
+     - a `DEMI_PUSH_URL` in the `epictrack-api` configmap that isn't empty;
+     - a `DEMI_PUSH_KEY` in the `demi-api-details` secret, which is made by hand (`oc get secret demi-api-details -n <namespace> -o jsonpath='{.data.DEMI_PUSH_KEY}' | wc -c` counts it without printing it, and is above 0 when it's there).
+
+     If it's on, the apply sends each re-planned work to DEMI. If not, nothing goes to DEMI.
+3. Backfill: `flask backfill-works` brings every work's v2 settings, then its outcome effects, up to date. The re-plan reads the settings, such as each phase's day basis, and the backfill moves no dates.
+4. Preview: `flask replan-works`. It lists each date that would change, by Lead and work, with the rule that moves it, and writes nothing. `--work-ids 1,2` limits it to some works. Share the preview with the Leads if they want to review it.
+5. Apply: `flask replan-works --apply`, with what `oc debug` prints saved to a file on your machine (`oc debug ... > apply.out 2>&1`). It's the record of the old dates, along with the `_history` tables. Each work is saved in its own transaction, so if the run is cut off, run it again: the works already saved have nothing left to change.
+6. Switch: check where the API gets `PHASE_ENGINE`.
+   - If the `epictrack-api` configmap has it (`oc get configmap epictrack-api -n <namespace> -o jsonpath='{.data.PHASE_ENGINE}'`), set `phaseEngine: v2` in the environment's Helm values, upgrade the release, and restart the API (`oc rollout restart deploy/epictrack-api -n <namespace>`): a changed configmap doesn't restart it.
+   - If it doesn't, the release predates the setting and the code's default (v1) applies. Set it on the deployment: `oc set env deploy/epictrack-api -n <namespace> PHASE_ENGINE=v2`. Before that release's next Helm upgrade, set `phaseEngine: v2` in its values and remove this setting (`oc set env deploy/epictrack-api -n <namespace> PHASE_ENGINE-`). The chart reads `PHASE_ENGINE` from the configmap, and Kubernetes refuses a setting that has both a value and a configmap reference. Removing it rolls the API out on v1 until the upgrade lands, so do it right before the upgrade, and run step 7 again after.
+
+   Once the API has rolled out, check `/api/v1/meta/info` says `"phase_engine": "v2"`.
+7. Preview again. It should show nothing to re-plan: a date v1 saved between steps 5 and 6 may have planned a new Day Zero END, and `--apply` fixes it.
 
 ## Telling users
 
 Under v2, a completed Day One phase counts its start day too, so it shows one more day taken than under v1. A few completed legislated phases show as over their time limit for the first time.
 
+The web asks for the engine when a work plan's milestones are shown, so a work plan that was open before the switch needs reopening, or a page reload, to offer v2's corrections and deletions.
+
 ## Switching back
 
-Set `phaseEngine: v1` and roll out. The re-planned dates are a day inside v1's Day Zero deadlines, so nothing needs undoing.
+Set `PHASE_ENGINE` back to v1 the way it was set to v2, and roll out. The re-planned dates are a day inside v1's Day Zero deadlines, so nothing needs undoing.
