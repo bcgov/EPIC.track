@@ -263,6 +263,17 @@ export const isAnticipatedDateLocked = (
     isEndEvent(config),
   );
 
+/** A milestone's earliest actual date is its phase's start, but under v2 a later phase's START also ends the previous phase the day before. */
+export const earliestActualDate = (
+  config: Config,
+  phaseStart: string | undefined,
+  previousPhaseStart: string | undefined,
+  phaseEngine: string | undefined,
+): Date | string | undefined =>
+  isStartEvent(config) && previousPhaseStart && phaseEngine === PHASE_ENGINE_V2
+    ? Moment(previousPhaseStart).add(1, "day").toDate()
+    : phaseStart;
+
 // --- Date pushes ---
 
 export const isPushRequired = (

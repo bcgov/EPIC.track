@@ -1581,3 +1581,81 @@ describe("correcting a dated milestone", () => {
     cy.get('[data-cy="correct-dates"]').should("not.exist");
   });
 });
+
+describe("recording a later phase's START", () => {
+  beforeEach(() => {
+    cy.stub(eventsApi, "listActSections").resolves([]);
+    cy.stub(workPhasesApi, "getInfo").resolves(undefined);
+    cy.stub(workPhasesApi, "listOverageResponsibilities").resolves([]);
+  });
+
+  const reviewStart = {
+    ...baseEvent,
+    event_configuration_id: 12,
+    event_configuration: {
+      ...baseEvent.event_configuration,
+      id: 12,
+      name: "Review start",
+      event_position: EventPosition.START,
+      visibility: "MANDATORY",
+    },
+    anticipated_date: "2026-11-08T09:00:00.000Z",
+  } as any;
+
+  const mountReviewStart = () =>
+    cy.mount(
+      <WorkplanContext.Provider
+        value={{
+          ...initialWorkPlanContext,
+          work: {
+            id: 101,
+            ea_act_id: 3,
+            start_date: "2026-10-15T09:00:00.000Z",
+          } as any,
+          workPhases: [
+            { work_phase: { id: 54, start_date: "2026-10-15T09:00:00.000Z" } },
+            { work_phase: { id: 55, start_date: "2026-11-08T09:00:00.000Z" } },
+          ] as any,
+          selectedWorkPhase: {
+            work_phase: {
+              id: 55,
+              start_date: "2026-11-08T09:00:00.000Z",
+              legislated: true,
+              is_suspended: false,
+            },
+          } as any,
+        }}
+      >
+        <EventProvider>
+          <EventForm
+            onSave={cy.stub()}
+            event={reviewStart}
+            isFormFieldsLocked={false}
+          />
+        </EventProvider>
+      </WorkplanContext.Provider>,
+    );
+
+  const openActualDate = () =>
+    cy
+      .get("#actual_date")
+      .parents(".MuiFormControl-root")
+      .first()
+      .find("button")
+      .click();
+
+  it("offers days before the phase's start under v2, since the previous phase then ends the day before", () => {
+    cy.stub(eventsApi, "getPhaseEngine").resolves("v2");
+    mountReviewStart();
+    openActualDate();
+    cy.contains('button[role="gridcell"]', /^7$/).should("not.be.disabled");
+  });
+
+  it("starts at the phase's start under v1", () => {
+    cy.stub(eventsApi, "getPhaseEngine").resolves("v1");
+    mountReviewStart();
+    openActualDate();
+    cy.contains('button[role="gridcell"]', /^8$/).should("not.be.disabled");
+    cy.contains('button[role="gridcell"]', /^7$/).should("be.disabled");
+  });
+});
