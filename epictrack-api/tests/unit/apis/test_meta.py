@@ -25,3 +25,16 @@ def test_get_info(client):
     url = urljoin(API_BASE_URL, 'meta/info')
     result = client.get(url)
     assert result.status_code == HTTPStatus.OK
+
+
+def test_a_browser_may_send_its_token_for_info(client):
+    """The web sends its token, so the browser asks first whether it may."""
+    url = urljoin(API_BASE_URL, 'meta/info')
+    result = client.options(url, headers={
+        'Origin': 'https://track.example',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'authorization',
+    })
+    assert result.status_code == HTTPStatus.OK
+    assert 'GET' in result.headers.get('Access-Control-Allow-Methods', '')
+    assert 'authorization' in result.headers.get('Access-Control-Allow-Headers', '').lower()
