@@ -16,19 +16,22 @@
 Currently this only provides API versioning information
 """
 from flask import current_app, jsonify
-from flask_restx import Namespace, Resource
+from flask_restx import Namespace, Resource, cors
 
 from api.utils.run_version import get_run_version
+from api.utils.util import cors_preflight
 
 
 API = Namespace('Meta', description='Metadata')
 
 
-@API.route('/info')
+@cors_preflight('GET')
+@API.route('/info', methods=['GET', 'OPTIONS'])
 class Info(Resource):
     """Meta information about the overall service."""
 
     @staticmethod
+    @cors.crossdomain(origin='*')
     def get():
         """Return a JSON object with meta information about the Service."""
         version = get_run_version()
