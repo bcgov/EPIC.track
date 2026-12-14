@@ -21,6 +21,7 @@ import {
   dateLabels,
   daysForEnd,
   defaultAnticipatedDate,
+  earliestActualDate,
   endWithExtension,
   eventInputs,
   extendsTimeLimit,
@@ -317,6 +318,27 @@ describe("event rules", () => {
       kinds[1],
     ]);
     expect(kindsFor(kinds, null)).to.deep.equal([]);
+  });
+
+  it("lets a later phase's START be recorded from the day after the previous phase started, under v2 only", () => {
+    const phaseStart = "2026-11-08T09:00:00.000Z";
+    const previousStart = "2026-10-15T09:00:00.000Z";
+    const day = (date: unknown) => Moment(date as string).format("YYYY-MM-DD");
+    expect(
+      day(earliestActualDate(startEvent, phaseStart, previousStart, "v2")),
+    ).to.equal("2026-10-16");
+    expect(
+      earliestActualDate(startEvent, phaseStart, previousStart, "v1"),
+    ).to.equal(phaseStart);
+    expect(
+      earliestActualDate(startEvent, phaseStart, undefined, "v2"),
+    ).to.equal(phaseStart);
+    expect(
+      earliestActualDate(endEvent, phaseStart, previousStart, "v2"),
+    ).to.equal(phaseStart);
+    expect(
+      earliestActualDate(config(), phaseStart, previousStart, "v2"),
+    ).to.equal(phaseStart);
   });
 
   it("lets an extended_edit user change a dated milestone under v2 only", () => {

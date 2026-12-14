@@ -53,6 +53,7 @@ import {
   completesWork,
   dateLabels,
   defaultAnticipatedDate,
+  earliestActualDate,
   eventInputs,
   eventsApi,
   extendsTimeLimit,
@@ -372,12 +373,16 @@ const EventForm = ({
     [isFormFieldsLocked, selectedWorkPhase?.is_suspended],
   );
 
-  const isStartPhase = useMemo(
+  const phaseIndex = useMemo(
     () =>
-      workPhases.findIndex((p) => p.work_phase.id === selectedWorkPhase?.id) ===
-      0,
+      workPhases.findIndex((p) => p.work_phase.id === selectedWorkPhase?.id),
     [workPhases, selectedWorkPhase],
   );
+  const isStartPhase = phaseIndex === 0;
+  const previousPhaseStart =
+    phaseIndex > 0
+      ? workPhases[phaseIndex - 1].work_phase.start_date
+      : undefined;
 
   const isStartEvent = useMemo(
     () =>
@@ -409,8 +414,22 @@ const EventForm = ({
     () =>
       isStartEvent && isStartPhase
         ? dayjs(MIN_WORK_START_DATE)
-        : dayjs(selectedWorkPhase?.start_date),
-    [selectedWorkPhase, isStartEvent, isStartPhase],
+        : dayjs(
+            earliestActualDate(
+              selectedConfiguration,
+              selectedWorkPhase?.start_date,
+              previousPhaseStart,
+              phaseEngine,
+            ),
+          ),
+    [
+      selectedWorkPhase,
+      isStartEvent,
+      isStartPhase,
+      selectedConfiguration,
+      previousPhaseStart,
+      phaseEngine,
+    ],
   );
   const methods = useForm<EventFormValues>({
     resolver: yupResolver(schema) as any,
