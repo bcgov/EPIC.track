@@ -126,6 +126,31 @@ def test_a_dated_extension_moves_the_legislated_end_and_the_later_phases(client,
     assert _planned(later, session) == {i: before[i] + (moved if push else timedelta()) for i in later}
 
 
+def test_an_extension_s_push_past_an_end_off_its_deadline_is_offered_and_then_refused(client, auth_header, session):
+    """The END stays put, so the push would carry a milestone past it: the check still offers it, and the save says why."""
+    _, (phase, _, configuration) = first_work_with(
+        client, auth_header, session, _legislated_with(_role(TIME_LIMIT_EXTENSION)))
+    day = boundary(phase, EventPositionEnum.START).anticipated_date + timedelta(days=2)
+    later, end = _later_in_phase(phase, day), boundary(phase, EventPositionEnum.END)
+    off_deadline = end.anticipated_date + timedelta(days=5)
+    end_moved = _save(client, auth_header, session, end.id, {
+        "name": end.name, "event_configuration_id": end.event_configuration_id,
+        "anticipated_date": off_deadline.isoformat()})
+    assert end_moved.status_code == HTTPStatus.OK, end_moved.json
+    assert later
+    days = (off_deadline.date() - min(_planned(later, session).values())).days + 1
+    phase_id, request = phase.id, _request(configuration, day, days=days)
+
+    check = _check(client, auth_header, session, request)
+    pushed = _add(client, auth_header, session, phase_id, request, push=True)
+    alone = _add(client, auth_header, session, phase_id, request)
+
+    assert (check["subsequent_event_push_required"], check["days_pushed"]) == (True, days)
+    assert pushed.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert "outside its phase" in pushed.get_data(as_text=True)
+    assert alone.status_code == HTTPStatus.CREATED, alone.json
+
+
 def test_a_comment_period_extension_leaves_the_end_where_it_is(client, auth_header, session):
     """A PCP Time Limit Extension lengthens only the comment period, so the legislated END stays."""
     pcp = lambda c: c.event_category_id == EventCategoryEnum.EXTENSION.value and c.role is None  # noqa: E731

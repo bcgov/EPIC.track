@@ -125,6 +125,57 @@ def test_a_milestone_can_t_be_dated_outside_its_phase(client, auth_header, sessi
     assert "outside its phase" in refused.get_data(as_text=True)
 
 
+def _push_past_the_end(work_phases):
+    """A legislated phase's planned milestone, and how far to move it so a push carries a later one past the END."""
+    for phase in work_phases:
+        if not phase.legislated:
+            continue
+        end = boundary(phase, EventPositionEnum.END).anticipated_date
+        top_level = [
+            e for e in events(phase)
+            if e.event_configuration.anchor_configuration_id is None and e.number_of_days == 0
+            and e.event_configuration.event_position == EventPositionEnum.INTERMEDIATE
+            and e.event_configuration.event_category_id != EventCategoryEnum.CALENDAR.value
+            and e.event_configuration.role is None and e.anticipated_date < end
+        ]
+        for event, later in zip(top_level, top_level[1:]):
+            if later.anticipated_date > event.anticipated_date:
+                return phase, event, (end - later.anticipated_date).days + 1
+    return None
+
+
+@pytest.mark.usefixtures("v2")
+def test_a_push_past_a_legislated_end_is_offered_and_then_refused(client, auth_header, session):
+    """The check still offers the push, so the save can say why it can't, and the milestone can move alone."""
+    _, (_, event, days) = first_work_with(client, auth_header, session, _push_past_the_end)
+    event_id, moved = event.id, event.anticipated_date + timedelta(days=days)
+
+    check = _check(client, auth_header, session, event, anticipated=moved)
+    pushed = _save(client, auth_header, session, session.get(Event, event_id), push=True, anticipated=moved)
+    alone = _save(client, auth_header, session, session.get(Event, event_id), anticipated=moved)
+
+    assert (check.get("subsequent_event_push_required"), check.get("days_pushed")) == (True, days)
+    assert pushed.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert "outside its phase" in pushed.get_data(as_text=True)
+    assert alone.status_code == HTTPStatus.OK, alone.json
+    session.expire_all()
+    assert session.get(Event, event_id).anticipated_date.date() == moved.date()
+
+
+@pytest.mark.usefixtures("v2")
+def test_the_check_leaves_a_change_refused_either_way_to_the_save(client, auth_header, session):
+    """A legislated phase's milestone past its END is refused with the push or without, so the check offers nothing."""
+    _, (phase, event, _) = first_work_with(client, auth_header, session, _push_past_the_end)
+    event_id = event.id
+    beyond = boundary(phase, EventPositionEnum.END).anticipated_date + timedelta(days=5)
+
+    check = _check(client, auth_header, session, event, anticipated=beyond)
+    refused = _save(client, auth_header, session, session.get(Event, event_id), anticipated=beyond)
+
+    assert not check.get("subsequent_event_push_required")
+    assert refused.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+
 def _calendar_child(work_phases):
     """A calendar entry dated from a planned milestone, and that milestone."""
     for phase in work_phases:
