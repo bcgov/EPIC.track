@@ -378,6 +378,7 @@ class EventService:
             cls._check_recounted(work_id, overages)
             if outcome is not None:
                 cls._finish_outcome(event, *outcome, changes)
+            cls._finish_recorded_starts(changes)
         if commit:
             db.session.commit()
         return event
@@ -440,7 +441,7 @@ class EventService:
                         changes: Optional[Changeset]) -> None:
         """After the plan is saved: effects aimed at a phase the outcome added, then the work's own fields."""
         if changes is None and effects:
-            # With the date logic off, the outcome's effects get a pass of their own over the dates as saved.
+            # With the date logic off, or for a START another change recorded, the effects get a pass of their own.
             changes = cls._effects_pass(event, effects)
         if changes is not None:
             deferred = WorkPlanRepository.deferred_effects(event.work_id, rows)
@@ -453,6 +454,15 @@ class EventService:
         event.effects_applied_at = datetime.now(pytz.utc)
 
     @classmethod
+    def _finish_recorded_starts(cls, changes: Optional[Changeset]) -> None:
+        """Run the outcome of each START the change recorded, as recording it directly does."""
+        if changes is None or not changes.recorded_starts:
+            return
+        for start in Event.query.filter(Event.id.in_(changes.recorded_starts)).all():
+            effects, rows = WorkPlanRepository.outcome_effects(start.event_configuration_id, start.outcome_id)
+            cls._finish_outcome(start, effects, rows, None)
+
+    @classmethod
     def _effects_pass(cls, event: Event, effects: List[PlanEffect]) -> Optional[Changeset]:
         """Plan and save the effects on their own, the milestone's dates as they are; None if it's outside the plan."""
         plan = WorkPlanRepository.load(event.work_id)
@@ -461,6 +471,7 @@ class EventService:
         changes = cls._planned(plan, cls._as_it_is(plan, event.id, **_with_effects(event.work_id, effects)))
         cls._check_phases_can_close(event.work_id, changes)
         WorkPlanRepository.save(event.work_id, changes)
+        cls._finish_recorded_starts(changes)
         return changes
 
     @classmethod
