@@ -29,3 +29,22 @@ describe("WarningBox", () => {
     cy.wrap(onCloseHandler).should("be.calledOnce");
   });
 });
+
+describe("WarningBox with a regular title", () => {
+  it("spaces a wrapped title's lines for its smaller text", () => {
+    cy.mount(
+      <div style={{ width: "240px" }}>
+        <WarningBox
+          title="Selecting this date will extend subsequent Milestones beyond the legislated time limit."
+          isTitleBold={false}
+        />
+      </div>,
+    );
+    cy.get('[data-cy="warning-box-title"]').then(($title) => {
+      const style = getComputedStyle($title[0]);
+      expect(
+        parseFloat(style.lineHeight) / parseFloat(style.fontSize),
+      ).to.be.lessThan(1.6);
+    });
+  });
+});
