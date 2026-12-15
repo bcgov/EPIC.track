@@ -615,28 +615,40 @@ class EventService:
 
     @classmethod
     def _dry_run(cls, event: Optional[Event], data: dict, work_phase: WorkPhase) -> dict:
-        """What saving with a push would do, from the same planner as the save. A refusal is left to the save."""
+        """What saving would do with and without the push, by the save's planner. A refusal is left to the save."""
         def plan(push: bool) -> Optional[Changeset]:
-            if event is not None:
-                return cls._plan_change(event, data, push_events=push)
-            configuration = cls._addable_configuration(data.get("event_configuration_id"), work_phase)
-            return cls._plan_addition(configuration, data, push_events=push)
-
-        try:
-            changes = plan(push=True)
-        except UnprocessableEntityError:
-            # Only the push may be refused: still offer it, so the save says why and the milestone can move alone.
             try:
-                changes = plan(push=False)
+                if event is not None:
+                    return cls._plan_change(event, data, push_events=push)
+                configuration = cls._addable_configuration(data.get("event_configuration_id"), work_phase)
+                return cls._plan_addition(configuration, data, push_events=push)
             except UnprocessableEntityError:
-                return {}
+                return None
+
+        pushed = plan(push=True)
+        # Only the push may be refused: still offer it, so the save says why and the milestone can move alone.
+        alone = plan(push=False) if pushed is None or pushed.asks_to_push else pushed
+        changes = pushed if pushed is not None else alone
         if changes is None:
             return {}
         return {
             "subsequent_event_push_required": changes.asks_to_push,
             "phase_end_push_required": changes.past_deadline,
             "days_pushed": changes.days_moved,
+            "phase_moves": cls._phase_moves(alone) if alone is not None else [],
+            "phase_moves_with_push": cls._phase_moves(pushed) if pushed is not None and pushed.asks_to_push else [],
         }
+
+    @staticmethod
+    def _phase_moves(changes: Changeset) -> List[dict]:
+        """Each phase whose START or END the change moves, in order, with what its dates were and become."""
+        names = dict(db.session.query(WorkPhase.id, WorkPhase.name).filter(
+            WorkPhase.id.in_(list(changes.boundaries_moved))).all()) if changes.boundaries_moved else {}
+        return [
+            {"work_phase_id": phase_id, "name": names.get(phase_id),
+             **{f"{name}_{end}": day for name, days in moved.items() for end, day in zip(("from", "to"), days)}}
+            for phase_id, moved in changes.boundaries_moved.items()
+        ]
 
     @classmethod
     def _closing_needs(  # pylint: disable=too-many-arguments

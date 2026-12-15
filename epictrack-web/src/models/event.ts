@@ -147,6 +147,17 @@ export interface MilestoneEventDateCheck {
   completes_work?: boolean;
   /** An extension in the work awaits approval, so the END that completes the work can't be saved yet. */
   extension_awaiting_approval?: boolean;
+  /** Under v2, each phase whose START or END the change moves, besides its own, without the push. */
+  phase_moves?: PhaseMove[];
+  /** The same with the push, when it's offered. */
+  phase_moves_with_push?: PhaseMove[];
+}
+
+/** A phase's START, END or both moving, as "YYYY-MM-DD" dates. */
+export interface PhaseMove {
+  name: string;
+  start?: { from: string; to: string };
+  end?: { from: string; to: string };
 }
 
 export enum EventPosition {

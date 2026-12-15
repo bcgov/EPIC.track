@@ -67,6 +67,7 @@ import {
   isStartEvent as isStartPositionEvent,
   isUnprocessableEventError,
   overageResponsibilityRequired,
+  correctionMoves,
   requiresActSection,
   requiresDecisionInputs,
   requiresInterruptionKind,
@@ -354,6 +355,10 @@ const EventForm = ({
         selectedConfiguration,
       ),
     [dateCheckStatus, selectedConfiguration, selectedWorkPhase],
+  );
+  const phaseMoves = useMemo(
+    () => correctionMoves(dateCheckStatus),
+    [dateCheckStatus],
   );
 
   const inputs = useMemo(
@@ -1016,6 +1021,43 @@ const EventForm = ({
                 />
               </Grid>
             </When>
+            <When
+              condition={
+                correcting &&
+                phaseMoves.alone.length + phaseMoves.withPush.length > 0
+              }
+            >
+              <Grid item xs={12}>
+                <WarningBox
+                  title={
+                    phaseMoves.alone.length > 0
+                      ? "Correcting this date moves these phases:"
+                      : "If all subsequent Milestones are updated, correcting this date moves these phases:"
+                  }
+                  isTitleBold={false}
+                  subTitle={
+                    <>
+                      {phaseMoves.alone.map((line) => (
+                        <PhaseMoveLine key={line} line={line} />
+                      ))}
+                      <When
+                        condition={
+                          phaseMoves.alone.length > 0 &&
+                          phaseMoves.withPush.length > 0
+                        }
+                      >
+                        <Box component="span" sx={{ display: "block", mt: 1 }}>
+                          If all subsequent Milestones are updated too:
+                        </Box>
+                      </When>
+                      {phaseMoves.withPush.map((line) => (
+                        <PhaseMoveLine key={line} line={line} />
+                      ))}
+                    </>
+                  }
+                />
+              </Grid>
+            </When>
           </Grid>
           <Grid
             container
@@ -1231,5 +1273,11 @@ const EventForm = ({
     </>
   );
 };
+
+const PhaseMoveLine = ({ line }: { line: string }) => (
+  <Box component="span" data-cy="phase-move" sx={{ display: "block" }}>
+    {line}
+  </Box>
+);
 
 export default EventForm;

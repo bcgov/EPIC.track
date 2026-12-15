@@ -53,6 +53,8 @@ class Changeset:  # pylint: disable=too-many-instance-attributes
     milestones: Dict[Key, dict] = field(default_factory=dict)
     # {phase id: {"start": date, "end": date, "completed": bool, "suspended_since": date}}, only what changed
     phases: Dict[int, dict] = field(default_factory=dict)
+    # {phase id: {"start" or "end": (old date, new date)}} for the START and END milestones it moves, besides its own
+    boundaries_moved: Dict[int, dict] = field(default_factory=dict)
     calendar: Dict[Key, date] = field(default_factory=dict)
     # What the change adds, by temporary key.
     added: Dict[Key, PlanMilestone] = field(default_factory=dict)
@@ -610,6 +612,10 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
                     result.phases.setdefault(phase.id, {})[name] = getattr(phase, name)
             if phase.completed and not old.completed:
                 result.closed_phases[phase.id] = self.plan.boundary(phase, tpl.END).actual
+            for position, name in ((tpl.START, "start"), (tpl.END, "end")):
+                now, was = self.plan.boundary(phase, position), before.boundary(old, position)
+                if now is not None and was is not None and now is not self.milestone and now.date != was.date:
+                    result.boundaries_moved.setdefault(phase.id, {})[name] = (was.date, now.date)
         result.deleted, result.deleted_calendar = self.deleted, self.deleted_calendar
         if self.request.correcting or self.request.deleting:
             result.recounted = {

@@ -164,6 +164,34 @@ describe("Track events api", () => {
         overage_responsibility_required: true,
         completes_work: true,
         extension_awaiting_approval: true,
+        phase_moves: [
+          {
+            work_phase_id: 12,
+            name: "Notification Decision",
+            start_from: "2026-12-04",
+            start_to: "2026-11-25",
+            end_from: null,
+            end_to: null,
+          },
+          {
+            work_phase_id: 13,
+            name: "Effects Assessment",
+            start_from: null,
+            start_to: null,
+            end_from: "2027-01-02",
+            end_to: "2027-01-05",
+          },
+        ],
+        phase_moves_with_push: [
+          {
+            work_phase_id: 14,
+            name: "Review",
+            start_from: "2027-01-06",
+            start_to: "2027-01-09",
+            end_from: "2027-03-01",
+            end_to: "2027-03-04",
+          },
+        ],
       },
     ).as("check");
     cy.intercept(
@@ -287,6 +315,23 @@ describe("Track events api", () => {
         overage_responsibility_required: true,
         completes_work: true,
         extension_awaiting_approval: true,
+        phase_moves: [
+          {
+            name: "Notification Decision",
+            start: { from: "2026-12-04", to: "2026-11-25" },
+          },
+          {
+            name: "Effects Assessment",
+            end: { from: "2027-01-02", to: "2027-01-05" },
+          },
+        ],
+        phase_moves_with_push: [
+          {
+            name: "Review",
+            start: { from: "2027-01-06", to: "2027-01-09" },
+            end: { from: "2027-03-01", to: "2027-03-04" },
+          },
+        ],
       },
     );
     cy.wait("@check").then(({ request }) => {
@@ -314,7 +359,12 @@ describe("Track events api", () => {
     );
     cy.then(() => eventsApi.checkDatePush(formValues, 77)).should(
       "deep.include",
-      { completes_work: false, extension_awaiting_approval: false },
+      {
+        completes_work: false,
+        extension_awaiting_approval: false,
+        phase_moves: [],
+        phase_moves_with_push: [],
+      },
     );
   });
 

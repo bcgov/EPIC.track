@@ -10,6 +10,7 @@ import {
   MilestoneEvent,
   MilestoneEventDateCheck,
   MilestoneEventInput,
+  PhaseMove,
 } from "models/event";
 import EventConfiguration from "models/eventConfiguration";
 import {
@@ -20,6 +21,7 @@ import {
   TrackMilestoneEventDto,
   TrackMilestoneWriteDto,
   TrackNamedOptionDto,
+  TrackPhaseMoveDto,
 } from "./dto";
 import { EventCategory, EventType } from "./ids";
 
@@ -111,6 +113,16 @@ export const toCalendarMilestone = (
   phase_name: dto.phase_name,
 });
 
+const toPhaseMove = (dto: TrackPhaseMoveDto): PhaseMove => ({
+  name: dto.name,
+  ...(dto.start_from && dto.start_to
+    ? { start: { from: dto.start_from, to: dto.start_to } }
+    : {}),
+  ...(dto.end_from && dto.end_to
+    ? { end: { from: dto.end_from, to: dto.end_to } }
+    : {}),
+});
+
 export const toDateCheck = (
   dto: TrackDateCheckDto,
 ): MilestoneEventDateCheck => ({
@@ -121,6 +133,8 @@ export const toDateCheck = (
   overage_responsibility_required: dto.overage_responsibility_required ?? false,
   completes_work: dto.completes_work ?? false,
   extension_awaiting_approval: dto.extension_awaiting_approval ?? false,
+  phase_moves: (dto.phase_moves ?? []).map(toPhaseMove),
+  phase_moves_with_push: (dto.phase_moves_with_push ?? []).map(toPhaseMove),
 });
 
 export const toInterruptionKind = (
