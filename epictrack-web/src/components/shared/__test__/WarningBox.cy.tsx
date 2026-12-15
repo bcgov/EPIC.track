@@ -42,9 +42,10 @@ describe("WarningBox with a regular title", () => {
     );
     cy.get('[data-cy="warning-box-title"]').then(($title) => {
       const style = getComputedStyle($title[0]);
+      expect(style.fontSize).to.equal("14px");
       expect(
         parseFloat(style.lineHeight) / parseFloat(style.fontSize),
-      ).to.be.lessThan(1.6);
+      ).to.be.within(1.2, 1.6);
     });
   });
 });
