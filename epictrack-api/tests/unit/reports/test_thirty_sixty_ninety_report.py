@@ -19,6 +19,8 @@ from unittest.mock import MagicMock, patch
 
 from flask import g
 from pytz import utc
+from reportlab.lib.colors import black
+from reportlab.platypus import Table
 
 from api.models import Event, EventConfiguration, EventTemplate, PhaseCode, WorkPhase
 from api.models.event_category import EventCategoryEnum
@@ -1041,3 +1043,159 @@ class TestThirtySixtyNinetyReportHighProfileIssues:
 
             assert _placed(result, work) == {"60": [("other", milestone.name)]}
             assert _placed(result, issue_only) == {"90": [("work_issue", last_day_issue.title)]}
+
+
+def _pdf_table(report_date):
+    """Generate the PDF and return its table: each row's cells, each a list of paragraphs."""
+    report = ThirtySixtyNinetyReport(filters=None, color_intensity=50)
+    with patch("api.reports.thirty_sixty_ninety_report.Table", wraps=Table) as table:
+        pdf, _ = report.generate_report(report_date, "pdf", include_first_phase=False)
+    assert pdf.startswith(b"%PDF")
+    return [[cell if isinstance(cell, list) else [cell] for cell in row] for row in table.call_args.args[0]]
+
+
+def _pdf_row(report_date, work):
+    """The left and right column's lines in the work's row of the PDF, found by its description."""
+    rows = [
+        [[paragraph.getPlainText().replace("\N{NO-BREAK SPACE}", " ") for paragraph in cell] for cell in row]
+        for row in _pdf_table(report_date)]
+    return next(row for row in rows if work.report_description in row[-1])
+
+
+class TestThirtySixtyNinetyReportPdfRows:
+    """What each work's row of the PDF says."""
+
+    REPORT_DATE = datetime(2026, 12, 4, tzinfo=utc)
+
+    def _add_decision(self, work, work_phase, days, **fields):
+        """Add a decision the given days after the report date."""
+        return _add_event(
+            work, work_phase, EventTypeEnum.CEAO_DECISION.value, EventCategoryEnum.DECISION.value,
+            self.REPORT_DATE + timedelta(days=days, hours=8), **fields)
+
+    def test_work_led_by_an_issue_shows_its_next_decision_or_referral(self, app, db):
+        """The left column has the earliest one not yet made, though past the report window, and not the issue's date."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            work = factory_work_model()  # A Project Notification
+            work_phase = _work_phase(work, self.REPORT_DATE)
+            # Added before the one expected, so it can't win by being added first
+            self._add_decision(work, work_phase, 300)
+            self._add_decision(work, work_phase, 100, actual_date=self.REPORT_DATE - timedelta(days=60))
+            self._add_decision(work, work_phase, 100, deleted=True)
+            self._add_decision(work, work_phase, 105, name="Delegation of PN Decision")
+            self._add_decision(work, _work_phase(work, self.REPORT_DATE, is_deleted=True), 110)
+            self._add_decision(work, work_phase, 120)
+            _add_event(
+                work, work_phase, EventTypeEnum.REFERRAL.value, EventCategoryEnum.MILESTONE.value,
+                self.REPORT_DATE + timedelta(days=400), name="Project Notification Report referred to Decision Maker",
+            )
+            issue = _add_issue(work, datetime(2026, 12, 2, 8, tzinfo=utc))
+
+            left, right = _pdf_row(self.REPORT_DATE, work)
+
+            assert left[1:] == ["Anticipated Decision Date: April 03, 2027"]
+            assert right[-3:] == [
+                "Key Issues",
+                f"December 02, 2026 - {issue.title}",
+                f"Issue Description: {TestWorkIssueUpdatesInfo.update1.value['description']}",
+            ]
+
+    def test_overdue_decision_is_not_the_next_one(self, app, db):
+        """A decision kept off the report by a referral still to be made doesn't lend the work its passed date."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            work = factory_work_model()
+            work_phase = _work_phase(work, self.REPORT_DATE)
+            self._add_decision(work, work_phase, -20)
+            _add_event(
+                work, work_phase, EventTypeEnum.REFERRAL.value, EventCategoryEnum.MILESTONE.value,
+                self.REPORT_DATE + timedelta(days=120, hours=8),
+                name="Project Notification Report referred to Decision Maker",
+            )
+            _add_issue(work, datetime(2026, 12, 2, 8, tzinfo=utc))
+
+            left, _ = _pdf_row(self.REPORT_DATE, work)
+
+            assert left[1:] == ["Anticipated Referral Date: April 03, 2027"]
+
+    def test_key_issues_are_listed_in_date_order(self, app, db):
+        """By each issue's latest update, whatever order they were added in."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            work = factory_work_model()
+            for day in (2, 1):
+                _add_issue(work, datetime(2026, 12, day, 8, tzinfo=utc), title=f"Issue {day}")
+
+            _, right = _pdf_row(self.REPORT_DATE, work)
+
+            assert [line for line in right if line.startswith("December")] == [
+                "December 01, 2026 - Issue 1", "December 02, 2026 - Issue 2"]
+
+    def test_anticipated_referrals_are_named_as_referrals(self, app, db):
+        """Whether the referral leads its work or comes after the report window on a work led by an issue."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            works = {"Leads its work": 10, "Past the window": 120}
+            lines = {}
+            for description, days in works.items():
+                work = factory_work_model()
+                work.report_description = description
+                _add_event(
+                    work, _work_phase(work, self.REPORT_DATE), EventTypeEnum.REFERRAL.value,
+                    EventCategoryEnum.MILESTONE.value, self.REPORT_DATE + timedelta(days=days, hours=8),
+                    name="Project Notification Report referred to Decision Maker",
+                )
+                _add_issue(work, datetime(2026, 12, 2, 8, tzinfo=utc))
+                lines[description] = _pdf_row(self.REPORT_DATE, work)[0][1:]
+
+            assert lines == {
+                "Leads its work": ["Anticipated Referral Date: December 14, 2026"],
+                "Past the window": ["Anticipated Referral Date: April 03, 2027"],
+            }
+
+    def test_work_led_by_an_issue_without_a_next_decision_or_referral(self, app, db):
+        """The left column says there's none, rather than fall back to the issue's date."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            work = factory_work_model()
+            _add_issue(work, datetime(2026, 12, 2, 8, tzinfo=utc))
+
+            left, _ = _pdf_row(self.REPORT_DATE, work)
+
+            assert left[1:] == ["Anticipated Decision/Referral Date: None upcoming"]
+
+    def test_only_a_decision_not_yet_made_is_anticipated(self, app, db):
+        """A decision already made keeps its plain label."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            pending, made = factory_work_model(), factory_work_model()
+            pending.report_description, made.report_description = "Pending decision", "Made decision"
+            self._add_decision(pending, _work_phase(pending, self.REPORT_DATE), 10)
+            made_date = self.REPORT_DATE + timedelta(days=-1, hours=8)
+            self._add_decision(made, _work_phase(made, self.REPORT_DATE), -1, actual_date=made_date)
+
+            assert _pdf_row(self.REPORT_DATE, pending)[0][1:] == ["Anticipated Decision Date: December 14, 2026"]
+            assert _pdf_row(self.REPORT_DATE, made)[0][1:] == ["Decision Date: December 03, 2026"]
+
+    def test_key_issues_heading_matches_the_others_and_needs_issues(self, app, db):
+        """Key Issues looks like the other headings, a work without issues has none, and Key Milestones is gone."""
+        with app.app_context():
+            g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+            with_issue, without_issue = factory_work_model(), factory_work_model()
+            with_issue.report_description, without_issue.report_description = "With an issue", "Without issues"
+            for work in (with_issue, without_issue):
+                self._add_decision(work, _work_phase(work, self.REPORT_DATE), 10)
+            _add_issue(with_issue, datetime(2026, 12, 2, 8, tzinfo=utc))
+
+            paragraphs = [
+                paragraph for row in _pdf_table(self.REPORT_DATE) for cell in row for paragraph in cell]
+            headings = {
+                paragraph.getPlainText(): paragraph.style for paragraph in paragraphs
+                if paragraph.getPlainText() in ("Description", "Status", "Key Issues")}
+
+            assert vars(headings["Key Issues"]) == vars(headings["Status"]) == vars(headings["Description"])
+            assert headings["Key Issues"].textColor == black
+            assert not any("Key Milestones" in paragraph.getPlainText() for paragraph in paragraphs)
+            assert "Key Issues" in _pdf_row(self.REPORT_DATE, with_issue)[1]
+            assert _pdf_row(self.REPORT_DATE, without_issue)[1] == ["Description", "Without issues", "Status", ""]

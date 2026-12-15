@@ -109,6 +109,10 @@ export const MOCK_306090_WORKS = {
     eventType: "work_issue",
     eventTypeId: null,
     eventDate: "2026-11-20T08:00:00Z",
+    fields: {
+      next_decision_referral_date: gmt("2027-04-15T07:00:00Z"),
+      next_decision_referral_type_id: 15,
+    },
     // The API sends every active high-profile issue; the PDF lists only some
     issues: [
       issue(

@@ -13,6 +13,7 @@ import {
   ReportItem,
   StalenessThresholds,
   approvedUpdateDate,
+  cardDate,
   dateLabel,
   isOverdue,
   itemNote,
@@ -60,7 +61,7 @@ export default function WorkCard({
       cardKey={workKey}
       expanded={expanded}
       onToggle={onToggle}
-      date={item.event_date}
+      date={cardDate(item)}
       dateLabel={dateLabel(item)}
       overdue={isOverdue(item, reportDate)}
       title={item.project_name}
@@ -95,7 +96,7 @@ export default function WorkCard({
           <Muted>No approved status</Muted>
         )}
       </Detail>
-      <Detail label="Issues">
+      <Detail label="Key Issues">
         {/* Like the PDF, only open issues with an approved update */}
         {issues.length === 0 && <Muted>No open high-profile issues</Muted>}
         <Stack spacing={1.5}>
