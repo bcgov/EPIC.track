@@ -42,11 +42,7 @@ import { showConfetti } from "styles/uiStateSlice";
 import { useAppDispatch, useAppSelector } from "../../../hooks";
 import { getErrorMessage } from "../../../utils/axiosUtils";
 import { dateUtils } from "../../../utils";
-import {
-  COMMON_ERROR_MESSAGE,
-  ROLES,
-} from "../../../constants/application-constant";
-import { hasPermission } from "../../shared/restricted";
+import { COMMON_ERROR_MESSAGE } from "../../../constants/application-constant";
 import { usePhaseEngine } from "./usePhaseEngine";
 import TaskForm from "../task/TaskForm";
 import ImportTaskEvent from "../task/ImportTaskEvent";
@@ -114,11 +110,7 @@ const EventList = () => {
     return !!milestoneEvent?.actual_date;
   }, [milestoneEvent]);
 
-  const canDeleteDated = canChangeRecord(
-    milestoneEvent,
-    phaseEngine,
-    hasPermission({ roles, allowed: [ROLES.EXTENDED_EDIT] }),
-  );
+  const canDeleteDated = canChangeRecord(milestoneEvent, phaseEngine, roles);
 
   useEffect(() => setEvents([]), [selectedWorkPhase?.work_phase.id]);
 

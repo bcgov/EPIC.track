@@ -41,6 +41,7 @@ A command run with `oc exec` shares the API container's memory limit: on dev, `b
      - a `DEMI_PUSH_KEY` in the `demi-api-details` secret, which is made by hand (`oc get secret demi-api-details -n <namespace> -o jsonpath='{.data.DEMI_PUSH_KEY}' | wc -c` counts it without printing it, and is above 0 when it's there).
 
      If it's on, the apply sends each re-planned work to DEMI. If not, nothing goes to DEMI.
+   - Check that the `correct_dates` role exists in Keycloak (realm `eao-epic`), defined the way `extended_edit` is, and is given to the users who fix recorded dates. Under v2 only they can correct a recorded date or delete a dated milestone: `extended_edit` alone no longer allows either.
 3. Backfill: `flask backfill-works` brings every work's v2 settings, then its outcome effects, up to date. The re-plan reads the settings, such as each phase's day basis, and the backfill moves no dates.
 4. Preview: `flask replan-works`. It lists each date that would change, by Lead and work, with the rule that moves it, and writes nothing. `--work-ids 1,2` limits it to some works. Share the preview with the Leads if they want to review it.
 5. Apply: `flask replan-works --apply`, with what `oc debug` prints saved to a file on your machine (`oc debug ... > apply.out 2>&1`). It's the record of the old dates, along with the `_history` tables. Each work is saved in its own transaction, so if the run is cut off, run it again: the works already saved have nothing left to change.
@@ -55,7 +56,7 @@ A command run with `oc exec` shares the API container's memory limit: on dev, `b
 
 Under v2, a completed Day One phase counts its start day too, so it shows one more day taken than under v1. A few completed legislated phases show as over their time limit for the first time.
 
-The web asks for the engine when a work plan's milestones are shown, so a work plan that was open before the switch needs reopening, or a page reload, to offer v2's corrections and deletions.
+The web asks for the engine when a work plan's milestones are shown, so a work plan that was open before the switch needs reopening, or a page reload, to offer v2's corrections and deletions to `correct_dates` users.
 
 ## Switching back
 

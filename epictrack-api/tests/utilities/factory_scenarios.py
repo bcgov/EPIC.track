@@ -205,6 +205,7 @@ class TestJwtClaims(dict, Enum):
                 'edit',
                 'delete',
                 'extended_edit',
+                'correct_dates',
                 'view'
 
             ]

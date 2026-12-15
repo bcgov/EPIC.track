@@ -1410,7 +1410,7 @@ describe("EventList with a dated milestone", () => {
       status: 200,
       data: [],
     } as any);
-    store.dispatch(userDetails({ ...original, roles: ["extended_edit"] }));
+    store.dispatch(userDetails({ ...original, roles: ["correct_dates"] }));
   });
   afterEach(() => {
     store.dispatch(userDetails(original));
@@ -1451,11 +1451,18 @@ describe("EventList with a dated milestone", () => {
     cy.contains("Dated Optional").click({ force: true });
   };
 
-  it("lets an extended_edit user delete it under v2", () => {
+  it("lets a correct_dates user delete it under v2", () => {
     cy.stub(eventsApi, "getPhaseEngine").resolves("v2");
     openDated();
     cy.contains("button", "Delete").should("be.enabled").click({ force: true });
     cy.contains('[role="dialog"]', "re-planned").should("exist");
+  });
+
+  it("keeps it locked for extended_edit alone", () => {
+    store.dispatch(userDetails({ ...original, roles: ["extended_edit"] }));
+    cy.stub(eventsApi, "getPhaseEngine").resolves("v2");
+    openDated();
+    cy.contains("button", "Delete").should("be.disabled");
   });
 
   it("keeps it locked under v1", () => {

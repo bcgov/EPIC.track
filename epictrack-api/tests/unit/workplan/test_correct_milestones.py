@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for correcting and deleting dated milestones, which extended_edit users do under the v2 engine."""
+"""Tests for correcting and deleting dated milestones, which correct_dates users do under the v2 engine."""
 from datetime import timedelta
 from http import HTTPStatus
 from unittest.mock import patch
@@ -28,6 +28,8 @@ from tests.utilities.factory_scenarios import TestJwtClaims
 from tests.utilities.factory_utils import factory_auth_header
 
 EDITOR = {**TestJwtClaims.staff_admin_role, "realm_access": {"roles": ["staff", "create", "edit", "delete", "view"]}}
+EXTENDED_EDITOR = {**TestJwtClaims.staff_admin_role,
+                   "realm_access": {"roles": ["staff", "create", "edit", "delete", "extended_edit", "view"]}}
 
 
 def _fields(event, **dates):
@@ -60,14 +62,14 @@ def _first_phase_recorded(client, auth_header, session):
 
 
 @pytest.mark.usefixtures("v2")
-def test_correcting_an_end_needs_extended_edit_and_moves_the_start_dated_with_it(client, auth_header, jwt, session):
-    """An editor is refused; an extended_edit user's correction moves the next START and the plan after it."""
+def test_correcting_an_end_needs_correct_dates_and_moves_the_start_dated_with_it(client, auth_header, jwt, session):
+    """extended_edit alone is refused; a correct_dates user's correction moves the next START and the plan after it."""
     _, _, second, end = _first_phase_recorded(client, auth_header, session)
     start, second_end = boundary(second, EventPositionEnum.START), boundary(second, EventPositionEnum.END)
     start_id, second_end_id, planned_end = start.id, second_end.id, second_end.anticipated_date
     corrected = _fields(end, actual_date=end.actual_date + timedelta(days=2))
 
-    refused = _save(client, factory_auth_header(jwt=jwt, claims=EDITOR), session, end.id, corrected)
+    refused = _save(client, factory_auth_header(jwt=jwt, claims=EXTENDED_EDITOR), session, end.id, corrected)
     saved = _save(client, auth_header, session, end.id, corrected)
 
     assert refused.status_code == HTTPStatus.FORBIDDEN
@@ -135,9 +137,9 @@ def _second_phase_legislated_with_extension(work_phases):
                  if phase.legislated and len(sharing_phases(phase, work_phases)) == 1 and _extension(phase)), None)
 
 
-def test_deleting_a_dated_extension_needs_extended_edit_and_shortens_the_deadline(
+def test_deleting_a_dated_extension_needs_correct_dates_and_shortens_the_deadline(
         app, client, auth_header, jwt, session):
-    """Under v1 it's locked; under v2 an editor is refused, and an extended_edit user's delete brings the END back."""
+    """Under v1 it's locked; under v2 extended_edit alone is refused, and a correct_dates user's delete brings the END back."""
     _, (second, _) = first_work_with(client, auth_header, session, _second_phase_legislated_with_extension)
     configuration, end = _extension(second), boundary(second, EventPositionEnum.END)
     end_id, planned_end = end.id, end.anticipated_date
@@ -152,7 +154,7 @@ def test_deleting_a_dated_extension_needs_extended_edit_and_shortens_the_deadlin
                             headers=auth_header)
         extended = _planned_end(session, end_id)
         url = f"/api/v1/milestones/events/{added.json['id']}"
-        refused = client.delete(url, headers=factory_auth_header(jwt=jwt, claims=EDITOR))
+        refused = client.delete(url, headers=factory_auth_header(jwt=jwt, claims=EXTENDED_EDITOR))
     locked = client.delete(url, headers=auth_header)
     with patch.dict(app.config, {"PHASE_ENGINE": engine.V2}):
         deleted = client.delete(url, headers=auth_header)
