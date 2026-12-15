@@ -341,6 +341,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
         data = self._fetch_data(report_date + timedelta(days=-3), include_first_phase)
         data = self._format_data(data)
         data = self._update_staleness(data, report_date)
+        self._add_next_decisions_and_referrals(data, report_date, include_first_phase)
         if return_type == "json" or not data:
             return process_data(data, return_type)
         pdf_stream = BytesIO()
@@ -354,7 +355,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
         story.append(
             Paragraph(f"Submitted for: {report_date:%B %d, %Y}", heading_style)
         )
-        table_data = [[Paragraph("Issue", subheading_style), Paragraph("Status/Key Milestones/Next Steps", subheading_style)]]
+        table_data = [[Paragraph("Issue", subheading_style), Paragraph("Status/Next Steps", subheading_style)]]
 
         data, table_styles = self._get_table_data_and_styles(data, normal_style, subheading_style)
         table_data.extend(data)
@@ -446,6 +447,19 @@ class ThirtySixtyNinetyReport(ReportFactory):
             Event.actual_date.is_(None)
         ).correlate(Work).exists()
 
+    @staticmethod
+    def _get_work_phase_filter(include_first_phase):
+        """Join condition for an event's phase, leaving out hidden and deleted phases, and intake unless asked for"""
+        work_phase_filters = [
+            EventConfiguration.work_phase_id == WorkPhase.id,
+            WorkPhase.visibility == PhaseVisibilityEnum.REGULAR.value,
+            WorkPhase.is_active.is_(True),
+            WorkPhase.is_deleted.is_(False),
+        ]
+        if not include_first_phase:
+            work_phase_filters.append(not_(WorkPhase.is_intake))
+        return and_(*work_phase_filters)
+
     def _get_valid_event_ids(self, report_date, include_first_phase) -> List[int]:
         """Find and return set of valid event ids"""
         start_date = report_date - timedelta(days=3)
@@ -503,20 +517,11 @@ class ThirtySixtyNinetyReport(ReportFactory):
             )
         )
 
-        work_phase_filters = [
-            EventConfiguration.work_phase_id == WorkPhase.id,
-            WorkPhase.visibility == PhaseVisibilityEnum.REGULAR.value,
-            WorkPhase.is_active.is_(True),
-            WorkPhase.is_deleted.is_(False),
-        ]
-        if not include_first_phase:
-            work_phase_filters.append(not_(WorkPhase.is_intake))
-
         valid_events = (
             db.session.query(Event.id)
             .join(EventConfiguration, Event.event_configuration)
             .join(Work, Event.work)
-            .join(WorkPhase, and_(*work_phase_filters))
+            .join(WorkPhase, self._get_work_phase_filter(include_first_phase))
             .filter(
                 Event.is_active.is_(True),
                 Event.is_deleted.is_(False),
@@ -531,52 +536,80 @@ class ThirtySixtyNinetyReport(ReportFactory):
 
         return [e.id for e in valid_events.all()] or [-1]
 
-    def _format_table_data_events(self, events, style):
-        """Generates styled paragraphs for all events relating to the same work"""
-        data = []
+    def _add_next_decisions_and_referrals(self, data, report_date, include_first_phase):
+        """Give each work led by an issue the date and type of its next decision or referral, or None if it has none.
+
+        An issue only leads a work with no decision or referral in the report window, so the date is past the window.
+        """
+        works = [group["items"][0] for groups in data.values() for group in groups]
+        issue_led_works = [work for work in works if work["event_type"] == "work_issue"]
+        if not issue_led_works:
+            return
+        next_events = (
+            db.session.query(Event.work_id, Event.anticipated_date, EventConfiguration.event_type_id)
+            .join(EventConfiguration, Event.event_configuration)
+            .join(Work, Event.work)
+            .join(WorkPhase, self._get_work_phase_filter(include_first_phase))
+            .filter(
+                Event.work_id.in_([work["work_id"] for work in issue_led_works]),
+                Event.is_active.is_(True),
+                Event.is_deleted.is_(False),
+                Event.actual_date.is_(None),
+                Event.anticipated_date >= report_date.date(),
+                or_(thirty_sixty_ninety_decisions(), thirty_sixty_ninety_referrals()),
+            )
+            .distinct(Event.work_id)
+            .order_by(Event.work_id, Event.anticipated_date, Event.id)
+            .all()
+        )
+        next_by_work = {work_id: (date, event_type_id) for work_id, date, event_type_id in next_events}
+        for work in issue_led_works:
+            date, event_type_id = next_by_work.get(work["work_id"], (None, None))
+            work["next_decision_referral_date"] = date
+            work["next_decision_referral_type_id"] = event_type_id
+
+    def _format_key_issues(self, events, style, heading_style):
+        """Generates the Key Issues heading and the work's issues, or nothing if it has none"""
+        issues = [event for event in events if event["event_type"] == "work_issue"]
+        if not issues:
+            return []
         tabbed_style = copy.deepcopy(style)
         tabbed_style.leftIndent = 8
-        # List events in chronological order
-        sorted_events = sorted(events, key=lambda event: event.get("event_date"))
-        for event in sorted_events:
-            event_description = ""
-            event_description_label = ""
-            if event["event_type"] == "decision_referral" and event.get("decision_information"):
-                event_description = event["decision_information"]
-                event_description_label = "Decision Information"
-            elif event["event_type"] == "pcp" and event.get("pecp_explanation"):
-                event_description = event["pecp_explanation"]
-                event_description_label = "PCP Explanation"
-            elif event["event_type"] == "work_issue":
-                event_description = event["event_description"]
-                event_description_label = "Issue Description"
-            elif event.get("event_description"):
-                event_description = event["event_description"]
-                event_description_label = "Event Description"
-            # Add paragraphs for each event
-            data.append([
-                Paragraph(
-                    f"{event.get('event_date', 'Unknown Date'): %B %d, %Y} - {event.get('event_title', 'Unknown Title')}",
-                    style,
-                ),
-                Paragraph(
-                    f"{event_description_label}: {event_description}" if event_description else "",
-                    tabbed_style,
-                ),
-            ])
+        data = [Paragraph("Key Issues", heading_style)]
+        for issue in issues:
+            data.append(Paragraph(f"{issue['event_date']:%B %d, %Y} - {issue['event_title']}", style))
+            if issue["event_description"]:
+                data.append(Paragraph(f"Issue Description: {issue['event_description']}", tabbed_style))
         return data
 
     def _get_event_date_source(self, data):
         """Return the date source"""
         date_sources = {
             "decision_referral": "Decision",
-            "work_issue": "Issue",
             "pcp": "Comment Period",
             "other": "Milestone",
         }
         if data["event_type_id"] == EventTypeEnum.REFERRAL.value:
             return "Referral"
         return date_sources[data["event_type"]]
+
+    def _format_work_date(self, work) -> str:
+        """Return the left column's labelled date, which is never an issue's"""
+        if work["event_type"] == "work_issue":
+            if not work["next_decision_referral_date"]:
+                return "Anticipated Decision/Referral Date: None upcoming"
+            work = {
+                "event_type": "decision_referral",
+                "event_type_id": work["next_decision_referral_type_id"],
+                "event_date": work["next_decision_referral_date"],
+                "actual_date": None,
+            }
+        label = f"{self._get_event_date_source(work)} Date"
+        if work["event_type"] == "decision_referral" and not work["actual_date"]:
+            label = f"Anticipated {label}"
+        # Non-breaking spaces, so the narrow column doesn't split the date
+        date_text = f"{work['event_date']:%B %d, %Y}".replace(" ", "\N{NO-BREAK SPACE}")
+        return f"{label}: {date_text}"
 
     def _format_table_data(self, period_data, row_index, style):
         """Generates styled table rows for the given period data"""
@@ -589,9 +622,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
         data = []
         for group in period_data:
             events = group["items"]
-            events_data = self._format_table_data_events(events, style)
             work = events[0]
-            date_source_label = self._get_event_date_source(work) + " Date"
             data.append(
                 [
                     [
@@ -599,10 +630,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
                             f"{work['project_name']} - {work['work_report_title']}",
                             style_bold,
                         ),
-                        Paragraph(
-                            f"{date_source_label}: {work['event_date']: %B %d, %Y}",
-                            style,
-                        ),
+                        Paragraph(self._format_work_date(work), style),
                     ],
                     [
                         Paragraph(
@@ -627,10 +655,7 @@ class ThirtySixtyNinetyReport(ReportFactory):
                             ),
                             style,
                         ),
-                        Paragraph(
-                            ("Key Milestones"), style_bold
-                        ),
-                        events_data
+                        *self._format_key_issues(events, style, style_bold),
                     ],
                 ]
             )

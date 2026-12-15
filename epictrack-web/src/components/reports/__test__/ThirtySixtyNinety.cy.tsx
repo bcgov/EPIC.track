@@ -112,7 +112,8 @@ describe("30-60-90 Report", () => {
     ][] = [
       [referral, "04 Dec 2026", "Anticipated Referral Date"],
       [decision, "08 Dec 2026", "Actual Decision Date"],
-      [issue, "20 Nov 2026", "Issue Update Date"],
+      // Its next decision or referral, not its issue's update
+      [issue, "15 Apr 2027", "Anticipated Decision Date"],
       [commentPeriod, "20 Jan 2027", "Anticipated Comment Period Date"],
       [milestone, "25 Feb 2027", "Anticipated Milestone Date"],
     ];
@@ -127,13 +128,47 @@ describe("30-60-90 Report", () => {
     });
   });
 
+  it("names a referral coming up on a work led by an issue", () => {
+    const report = generateMock306090ReportData();
+    const group = report.data["30"].find((g) => g.group === issue.workId);
+    Object.assign(group!.items[0], {
+      next_decision_referral_type_id: referral.eventTypeId,
+    });
+    cy.intercept("POST", reportUrl, { body: report }).as("get306090Report");
+
+    generate();
+
+    card(issue.projectName)
+      .find(".MuiAccordionSummary-root")
+      .should("contain.text", "15 Apr 2027")
+      .and("contain.text", "Anticipated Referral Date");
+  });
+
+  it("says when a work led by an issue has no decision or referral coming up", () => {
+    const report = generateMock306090ReportData();
+    const group = report.data["30"].find((g) => g.group === issue.workId);
+    Object.assign(group!.items[0], {
+      next_decision_referral_date: null,
+      next_decision_referral_type_id: null,
+    });
+    cy.intercept("POST", reportUrl, { body: report }).as("get306090Report");
+
+    generate();
+
+    card(issue.projectName)
+      .find(".MuiAccordionSummary-root")
+      .should("contain.text", "No date")
+      .and("contain.text", "Anticipated Decision/Referral Date")
+      .and("not.contain.text", "20 Nov 2026");
+  });
+
   it("marks milestones not done by the report date as overdue", () => {
     generate();
 
     card(referral.projectName).should("contain.text", "Overdue");
     // Done before the report date
     card(decision.projectName).should("not.contain.text", "Overdue");
-    // An issue's date is its latest update, which is never overdue
+    // A work led by an issue is never overdue
     card(issue.projectName).should("not.contain.text", "Overdue");
   });
 
@@ -175,7 +210,7 @@ describe("30-60-90 Report", () => {
         .next()
         .should("contain.text", "Updated 25 Nov 2026")
         .and("contain.text", `${issue.projectName} status`);
-      cy.contains("dt", "Issues")
+      cy.contains("dt", "Key Issues")
         .next()
         .within(() => {
           cy.contains("Dispute Resolution")
@@ -206,7 +241,7 @@ describe("30-60-90 Report", () => {
 
     openCard(referral.projectName);
     card(referral.projectName).within(() => {
-      cy.contains("dt", "Issues")
+      cy.contains("dt", "Key Issues")
         .next()
         .should("have.text", "No open high-profile issues");
       cy.contains("dt", "Decision Information")
@@ -250,7 +285,7 @@ describe("30-60-90 Report", () => {
       cy.contains("dt", "Status")
         .next()
         .within(() => expectDotCentredOn("Updated 25 Nov 2026"));
-      cy.contains("dt", "Issues")
+      cy.contains("dt", "Key Issues")
         .next()
         .within(() => expectDotCentredOn("Dispute Resolution"));
     });

@@ -20,21 +20,33 @@ export interface ReportGroup {
 const REFERRAL_EVENT_TYPE_ID = 5;
 const DATE_SOURCES: Record<string, string> = {
   decision_referral: "Decision",
-  work_issue: "Issue",
   pcp: "Comment Period",
   other: "Milestone",
 };
 
 /** The main item's date label: the PDF's wording, saying whether the date is actual or anticipated. */
 export const dateLabel = (item: ReportItem) => {
-  // An issue's date is its latest approved update
-  if (item.event_type === "work_issue") return "Issue Update Date";
+  // A work led by an issue shows its next decision or referral, not the issue's date
+  if (item.event_type === "work_issue") {
+    if (!item.next_decision_referral_date) {
+      return "Anticipated Decision/Referral Date";
+    }
+    return item.next_decision_referral_type_id === REFERRAL_EVENT_TYPE_ID
+      ? "Anticipated Referral Date"
+      : "Anticipated Decision Date";
+  }
   const source =
     item.event_type_id === REFERRAL_EVENT_TYPE_ID
       ? "Referral"
       : (DATE_SOURCES[item.event_type] ?? "Milestone");
   return `${item.actual_date ? "Actual" : "Anticipated"} ${source} Date`;
 };
+
+/** The date that goes with dateLabel; a work led by an issue may have none. */
+export const cardDate = (item: ReportItem): string | undefined =>
+  item.event_type === "work_issue"
+    ? item.next_decision_referral_date
+    : item.event_date;
 
 /** The date of an issue's latest approved update; an issue with none has no posted_date. */
 export const approvedUpdateDate = (issue: any): string | undefined =>
@@ -107,7 +119,7 @@ export const isOverdue = (item: ReportItem, reportDate?: string) =>
   !item.actual_date &&
   dateUtils.isAfterDay(reportDate as string, item.event_date);
 
-/** The main item's details, labelled as the PDF labels them. */
+/** The main item's details, which the PDF leaves out. */
 export const itemNote = (
   item: ReportItem,
 ): { label: string; text: string } | undefined => {
@@ -117,7 +129,7 @@ export const itemNote = (
   if (item.event_type === "pcp" && item.pecp_explanation) {
     return { label: "PCP Explanation", text: item.pecp_explanation };
   }
-  // An issue's text is its update, already listed under Issues
+  // An issue's text is its update, already listed under Key Issues
   if (item.event_type !== "work_issue" && item.event_description) {
     return { label: "Event Description", text: item.event_description };
   }
