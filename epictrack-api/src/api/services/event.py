@@ -616,14 +616,20 @@ class EventService:
     @classmethod
     def _dry_run(cls, event: Optional[Event], data: dict, work_phase: WorkPhase) -> dict:
         """What saving with a push would do, from the same planner as the save. A refusal is left to the save."""
-        try:
+        def plan(push: bool) -> Optional[Changeset]:
             if event is not None:
-                changes = cls._plan_change(event, data, push_events=True)
-            else:
-                configuration = cls._addable_configuration(data.get("event_configuration_id"), work_phase)
-                changes = cls._plan_addition(configuration, data, push_events=True)
+                return cls._plan_change(event, data, push_events=push)
+            configuration = cls._addable_configuration(data.get("event_configuration_id"), work_phase)
+            return cls._plan_addition(configuration, data, push_events=push)
+
+        try:
+            changes = plan(push=True)
         except UnprocessableEntityError:
-            return {}
+            # Only the push may be refused: still offer it, so the save says why and the milestone can move alone.
+            try:
+                changes = plan(push=False)
+            except UnprocessableEntityError:
+                return {}
         if changes is None:
             return {}
         return {
