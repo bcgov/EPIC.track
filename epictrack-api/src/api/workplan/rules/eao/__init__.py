@@ -17,10 +17,14 @@ from api.workplan.core.registry import EffectKind, make_rule_set
 
 
 def default_day_basis(phase, previous):
-    """Day Zero for a legislated phase after a non-legislated one (the EA Act), otherwise Day One."""
-    if phase.time_limit_kind == tpl.LEGISLATED and previous is not None and previous.time_limit_kind != tpl.LEGISLATED:
-        return tpl.DAY_ZERO
-    return tpl.DAY_ONE
+    """Day Zero for a legislated phase that doesn't follow another legislated one, otherwise Day One.
+
+    The basis is how the START counts, so it's Day One when the phase starts the day after its Day Zero.
+    """
+    follows_legislated = previous is not None and previous.time_limit_kind == tpl.LEGISLATED
+    if phase.time_limit_kind != tpl.LEGISLATED or follows_legislated or phase.starts_after_day_zero:
+        return tpl.DAY_ONE
+    return tpl.DAY_ZERO
 
 
 RULE_SET = make_rule_set(

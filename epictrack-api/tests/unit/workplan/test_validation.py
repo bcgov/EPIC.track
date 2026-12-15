@@ -211,16 +211,19 @@ def test_a_rule_set_cant_register_a_role_or_effect_kind_twice(roles, effect_kind
         make_rule_set("TWICE", default_day_basis=default_day_basis, roles=roles, effect_kinds=effect_kinds)
 
 
-@pytest.mark.parametrize("kind, previous_kind, expected", [
-    (tpl.LEGISLATED, tpl.FREE, tpl.DAY_ZERO),
-    (tpl.LEGISLATED, tpl.SET, tpl.DAY_ZERO),
-    (tpl.LEGISLATED, tpl.LEGISLATED, tpl.DAY_ONE),
-    (tpl.LEGISLATED, None, tpl.DAY_ONE),
-    (tpl.FREE, tpl.FREE, tpl.DAY_ONE),
-    (tpl.SET, tpl.FREE, tpl.DAY_ONE),
+@pytest.mark.parametrize("kind, previous_kind, starts_after_day_zero, expected", [
+    (tpl.LEGISLATED, tpl.FREE, False, tpl.DAY_ZERO),
+    (tpl.LEGISLATED, tpl.SET, False, tpl.DAY_ZERO),
+    (tpl.LEGISLATED, None, False, tpl.DAY_ZERO),
+    (tpl.LEGISLATED, tpl.LEGISLATED, False, tpl.DAY_ONE),
+    (tpl.LEGISLATED, tpl.FREE, True, tpl.DAY_ONE),
+    (tpl.FREE, tpl.FREE, False, tpl.DAY_ONE),
+    (tpl.SET, tpl.FREE, False, tpl.DAY_ONE),
 ])
-def test_eao_counts_from_day_zero_only_after_a_non_legislated_phase(kind, previous_kind, expected):
-    """A legislated phase after a non-legislated one counts from Day Zero, as the EA Act says."""
+def test_eao_counts_the_start_as_day_zero_unless_the_day_before_it_was(
+        kind, previous_kind, starts_after_day_zero, expected):
+    """EAO: a legislated phase that doesn't follow a legislated one has a Day Zero, its START or the day before it."""
     previous = tpl.Phase(phase_code_id=1, name="Before", time_limit_kind=previous_kind) if previous_kind else None
+    phase = tpl.Phase(phase_code_id=2, name="This", time_limit_kind=kind, starts_after_day_zero=starts_after_day_zero)
 
-    assert default_day_basis(tpl.Phase(phase_code_id=2, name="This", time_limit_kind=kind), previous) == expected
+    assert default_day_basis(phase, previous) == expected

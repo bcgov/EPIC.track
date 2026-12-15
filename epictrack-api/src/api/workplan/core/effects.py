@@ -42,6 +42,7 @@ class PhaseToAdd:
     name: str
     time_limit_kind: str
     number_of_days: int
+    starts_after_day_zero: bool = False
 
 
 @dataclass
@@ -188,13 +189,13 @@ class OutcomeEffects:  # pylint: disable=too-many-instance-attributes,too-few-pu
         previous_end = self.plan.boundary(previous, tpl.END)
         start = (previous_end.date if previous_end else previous.end) + timedelta(days=1)
         kind = effect.params.get("time_limit_kind") or spec.time_limit_kind
-        basis = self._basis(kind, previous)
+        basis = self._basis(kind, spec.starts_after_day_zero, previous)
         # A phase with no time limit ends on the day it starts.
         end = start + timedelta(days=max(spec.number_of_days - (1 if basis == tpl.DAY_ONE else 0), 0))
         key = f"phase:{len(self.added_phases) + 1}"
         phase = PlanPhase(
             id=key, time_limit=spec.number_of_days, day_basis=basis, legislated=kind == tpl.LEGISLATED,
-            completed=False, start=start, end=end,
+            completed=False, start=start, end=end, starts_after_day_zero=spec.starts_after_day_zero,
         )
         for position, day in ((tpl.START, start), (tpl.END, end)):
             boundary = PlanMilestone(id=f"{key}:{position}", phase_id=key, position=position, anticipated=day)
@@ -275,11 +276,12 @@ class OutcomeEffects:  # pylint: disable=too-many-instance-attributes,too-few-pu
         if not start.actual or start.id in self.recorded_starts:
             self._set_next_start(index, end, 0, align=True)
         phases[index].day_basis = self._basis(
-            tpl.LEGISLATED if phases[index].legislated else tpl.FREE, phases[index - 1], phases[index].day_basis)
+            tpl.LEGISLATED if phases[index].legislated else tpl.FREE, phases[index].starts_after_day_zero,
+            phases[index - 1], phases[index].day_basis)
 
-    def _basis(self, kind: str, previous: PlanPhase, default: str = tpl.DAY_ONE) -> str:
+    def _basis(self, kind: str, starts_after_day_zero: bool, previous: PlanPhase, default: str = tpl.DAY_ONE) -> str:
         if self.request.day_basis is None:
             return default
         return self.request.day_basis(
-            SimpleNamespace(time_limit_kind=kind),
+            SimpleNamespace(time_limit_kind=kind, starts_after_day_zero=starts_after_day_zero),
             SimpleNamespace(time_limit_kind=tpl.LEGISLATED if previous.legislated else tpl.FREE))

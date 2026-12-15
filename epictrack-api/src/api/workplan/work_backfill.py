@@ -18,13 +18,13 @@ for a work after creating rows, so the columns and its outcome effects stay curr
 over. Running either again changes nothing.
 
 Prod runs the whole feature branch in one upgrade, so backfill_settings reads and writes only columns that exist at
-migration 5f07df4f6621. A later column gets a backfill of its own.
+migration 5f07df4f6621. A later column gets a backfill of its own, or is read so that it can be missing.
 """
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import partial
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 import sqlalchemy as sa
 
@@ -72,6 +72,8 @@ class VersionOne:
     id: int
     # template_phases.id by phase code
     phases: Dict[int, int] = field(default_factory=dict)
+    # The phase codes whose Day Zero is the day before their START
+    starts_after_day_zero: Set[int] = field(default_factory=set)
     # template_events rows by legacy_event_template_id
     events: Dict[int, dict] = field(default_factory=dict)
     # template_outcomes.id by (template event id, outcome name)
@@ -80,6 +82,7 @@ class VersionOne:
 
 class _Kind(NamedTuple):
     time_limit_kind: str
+    starts_after_day_zero: bool
 
 
 def load_work_rows(
@@ -131,9 +134,14 @@ def _load_version_one(connection, keys) -> Dict[Tuple[int, int], VersionOne]:
     }
     by_id = {version.id: version for version in versions.values()}
     ids = list(by_id)
-    for row in rows("SELECT id, template_version_id, phase_code_id FROM template_phases"
-                    " WHERE template_version_id = ANY(:ids)", ids=ids):
-        by_id[row["template_version_id"]].phases[row["phase_code_id"]] = row["id"]
+    # starts_after_day_zero is read through to_jsonb, which gives NULL where 5f07df4f6621 runs this before it exists.
+    for row in rows("SELECT id, template_version_id, phase_code_id,"
+                    " CAST(to_jsonb(template_phases) ->> 'starts_after_day_zero' AS boolean) AS starts_after_day_zero"
+                    " FROM template_phases WHERE template_version_id = ANY(:ids)", ids=ids):
+        version = by_id[row["template_version_id"]]
+        version.phases[row["phase_code_id"]] = row["id"]
+        if row["starts_after_day_zero"]:
+            version.starts_after_day_zero.add(row["phase_code_id"])
     for row in rows("SELECT id, template_version_id, legacy_event_template_id, repeatable, sets_work_start,"
                     " sets_official_start FROM template_events WHERE template_version_id = ANY(:ids)", ids=ids):
         by_id[row["template_version_id"]].events[row["legacy_event_template_id"]] = row
@@ -162,7 +170,8 @@ def _plan_phases(work: WorkRows, version: Optional[VersionOne], updates: Updates
     rule_set = get_rule_set(work.rule_set)
     previous = None
     for row in sorted(work.phases, key=lambda r: (r["sort_order"], r["id"])):
-        phase = _Kind(tpl.LEGISLATED if row["legislated"] else tpl.FREE)
+        phase = _Kind(tpl.LEGISLATED if row["legislated"] else tpl.FREE,
+                      bool(version) and row["phase_id"] in version.starts_after_day_zero)
         template_phase_id = version.phases.get(row["phase_id"]) if version else None
         if version and template_phase_id is None:
             issues.append(Issue(work.id, "work_phases", row["id"], RETIRED_TEMPLATE_ROW,

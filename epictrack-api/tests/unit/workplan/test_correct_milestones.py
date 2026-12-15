@@ -175,7 +175,8 @@ def _second_phase_legislated_with_extension(work_phases):
 def test_deleting_a_dated_extension_needs_correct_dates_and_shortens_the_deadline(
         app, client, auth_header, jwt, session):
     """Under v1 it's locked; under v2 extended_edit alone is refused, and a correct_dates user's delete brings the END back."""
-    _, (second, _) = first_work_with(client, auth_header, session, _second_phase_legislated_with_extension)
+    with patch.dict(app.config, {"PHASE_ENGINE": engine.V2}):
+        _, (second, _) = first_work_with(client, auth_header, session, _second_phase_legislated_with_extension)
     configuration, end = _extension(second), boundary(second, EventPositionEnum.END)
     end_id, planned_end = end.id, end.anticipated_date
     day = boundary(second, EventPositionEnum.START).anticipated_date + timedelta(days=2)

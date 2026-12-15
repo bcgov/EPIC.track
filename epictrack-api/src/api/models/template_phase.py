@@ -72,6 +72,8 @@ class TemplatePhase(BaseModel):
     requires_overage_responsibility = sa.Column(sa.Boolean, nullable=False, default=False)
     # Counts against the nearest earlier legislated phase's time limit, as one legal limit split in two.
     shares_previous_time_limit = sa.Column(sa.Boolean, nullable=False, default=False)
+    # Its Day Zero is the last day of the phase before it, so its START is already day 1.
+    starts_after_day_zero = sa.Column(sa.Boolean, nullable=False, default=False)
 
     version = relationship("WorkTemplateVersion", back_populates="phases")
     events = relationship("TemplateEvent", back_populates="phase", order_by="TemplateEvent.sort_order")

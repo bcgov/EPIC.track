@@ -105,6 +105,8 @@ class Phase:  # pylint: disable=too-many-instance-attributes
     requires_overage_responsibility: bool = False
     # One legal time limit split over two phases: this one counts against the nearest earlier legislated phase's.
     shares_previous_time_limit: bool = False
+    # Its Day Zero is the last day of the phase before it, so its START is already day 1.
+    starts_after_day_zero: bool = False
     events: List[Event] = field(default_factory=list)
 
 
