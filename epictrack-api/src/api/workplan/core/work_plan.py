@@ -79,6 +79,8 @@ class PlanPhase:  # pylint: disable=too-many-instance-attributes
     shares_previous_time_limit: bool = False
     # The time limits of skipped phases that shared this one's, which still count.
     skipped_time_limit: int = 0
+    # Its Day Zero is the last day of the phase before it, so its START is already day 1.
+    starts_after_day_zero: bool = False
 
 
 @dataclass

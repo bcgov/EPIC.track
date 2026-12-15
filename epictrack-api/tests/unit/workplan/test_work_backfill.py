@@ -232,11 +232,13 @@ def test_start_at_becomes_an_anchor_and_an_offset():
 @pytest.mark.parametrize("phases, expected", [
     ([{"legislated": False}, {"legislated": True}], ["ONE", "ZERO"]),
     # An interregnum between two legislated phases makes the second one Day Zero.
-    ([{"legislated": True}, {"legislated": False}, {"legislated": True}], ["ONE", "ONE", "ZERO"]),
+    ([{"legislated": True}, {"legislated": False}, {"legislated": True}], ["ZERO", "ONE", "ZERO"]),
     # A skipped or hidden phase isn't in the sequence.
-    ([{"legislated": True}, {"legislated": False, "is_active": False}, {"legislated": True}], ["ONE", "ONE", "ONE"]),
+    ([{"legislated": True}, {"legislated": False, "is_active": False}, {"legislated": True}], ["ZERO", "ONE", "ONE"]),
     ([{"legislated": True}, {"legislated": False, "visibility": "HIDDEN"}, {"legislated": True}],
-     ["ONE", "ONE", "ONE"]),
+     ["ZERO", "ONE", "ONE"]),
+    # Nor is a skipped intake, so the review after it comes first.
+    ([{"legislated": False, "is_active": False}, {"legislated": True}], ["ONE", "ZERO"]),
 ])
 def test_day_basis_follows_the_work_s_own_phases(phases, expected):
     """The rule set's day basis is worked out over the phases the work has, including ones an outcome added."""

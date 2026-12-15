@@ -84,6 +84,7 @@ class TemplateRepository:
                     in_default_sequence=phase.in_default_sequence, is_intake=phase.is_intake,
                     requires_overage_responsibility=phase.requires_overage_responsibility,
                     shares_previous_time_limit=phase.shares_previous_time_limit,
+                    starts_after_day_zero=phase.starts_after_day_zero,
                     events=[_load_event(event, phase_codes, keys) for event in phase.events],
                 )
                 for phase in record.phases

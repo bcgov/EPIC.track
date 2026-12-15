@@ -52,6 +52,14 @@ A command run with `oc exec` shares the API container's memory limit: on dev, `b
    Once the API has rolled out, check `/api/v1/meta/info` says `"phase_engine": "v2"`.
 7. Preview again. It should show nothing to re-plan: a date v1 saved between steps 5 and 6 may have planned a new Day Zero END, and `--apply` fixes it.
 
+## Environments already on v2 before the Day Zero correction
+
+Migration `4b7e0d92c6a1` corrects the templates for Early Engagement (Assessment and Exemption Order), Process Planning, and Effects Assessment & Recommendation. Their Day Zero is the decision the day before they start, so their START is day 1 and their deadlines are a day earlier. New works follow it once it's deployed. Running works keep the old count until steps 2 to 5 and step 7 are run again.
+
+Run the backfill and `replan-works --apply` close together. In between, these phases' planned ENDs are a day past their deadlines, and an extension doesn't move them.
+
+The backfill also moves one review phase to Day Zero: in Project Notification and Minister's Designation works whose Intake was skipped by a "Direct Submission" outcome. Its deadline becomes a day later, but the re-plan leaves its planned END a day short of it and doesn't list it. No time limit is broken. Tell the Leads of any work still in that review, who can move the END a day later.
+
 ## Telling users
 
 Under v2, a completed Day One phase counts its start day too, so it shows one more day taken than under v1. A few completed legislated phases show as over their time limit for the first time.

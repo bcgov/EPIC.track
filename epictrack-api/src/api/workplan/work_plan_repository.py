@@ -70,6 +70,9 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
         work = db.session.get(Work, work_id)
         visible = limit_phases(work_id)
         phases = [phase for phase in visible if phase.is_active]
+        after_day_zero = {row.id for row in db.session.query(TemplatePhase.id).filter(
+            TemplatePhase.id.in_([phase.template_phase_id for phase in phases if phase.template_phase_id]),
+            TemplatePhase.starts_after_day_zero.is_(True))}
         plan_phases = {
             phase.id: PlanPhase(
                 id=phase.id, time_limit=phase.number_of_days or 0, day_basis=phase.day_basis.value,
@@ -77,6 +80,7 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
                 start=phase.start_date.date(), end=phase.end_date.date(),
                 count_basis=count_basis(phase.day_basis.value),
                 suspended_since=phase.suspended_date.date() if phase.is_suspended and phase.suspended_date else None,
+                starts_after_day_zero=phase.template_phase_id in after_day_zero,
             )
             for phase in phases
         }
@@ -393,7 +397,8 @@ def _plan_effect(row: OutcomeEffect, target_configuration_id: Optional[int], num
                         target_configuration_id=target_configuration_id)
     if row.kind == ADD_PHASES and row.target_template_phase_id:
         phase = db.session.get(TemplatePhase, row.target_template_phase_id)
-        effect.phase_to_add = PhaseToAdd(phase.id, phase.name, phase.time_limit_kind.value, phase.number_of_days)
+        effect.phase_to_add = PhaseToAdd(phase.id, phase.name, phase.time_limit_kind.value, phase.number_of_days,
+                                         phase.starts_after_day_zero)
     if row.kind == ADD_OCCURRENCE and target_configuration_id:
         # As v1 copies only the configuration, an occurrence has no children; the planner dates it.
         target = db.session.get(EventConfiguration, target_configuration_id)

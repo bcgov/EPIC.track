@@ -147,6 +147,21 @@ def test_an_interregnum_makes_the_legislated_phase_after_it_count_from_day_zero(
     assert changes.phases[3]["day_basis"] == tpl.DAY_ZERO
 
 
+def test_a_phase_that_starts_after_its_day_zero_stays_day_one_behind_an_added_phase():
+    """Its Day Zero is the day before its START whichever phase that day ends, whether it was there or is added."""
+    plan = _phase_one_done()
+    plan.phases[2].legislated, plan.phases[2].day_basis = True, tpl.DAY_ONE
+    plan.phases[2].starts_after_day_zero = True
+    free = PlanEffect("ADD_PHASES", phase_to_add=PhaseToAdd(7, "Revised", tpl.FREE, 5))
+    legislated = PlanEffect("ADD_PHASES", phase_to_add=PhaseToAdd(8, "Engagement", tpl.LEGISLATED, 20, True))
+
+    changes = _record(plan, 23, 40, free, day_basis=default_day_basis)
+    added = _record(_plan(), 13, 10, legislated, day_basis=default_day_basis).added_phases[0]
+
+    assert "day_basis" not in changes.phases.get(3, {})
+    assert (added["day_basis"], added["start"], added["end"]) == (tpl.DAY_ONE, _day(11), _day(30))
+
+
 def test_setting_the_work_start_locks_it_against_the_first_start():
     """The work starts offset_days after the milestone's date, and moving the first START then leaves it alone."""
     changes = _record(_plan(), 22, 20, PlanEffect("SET_WORK_START", params={"offset_days": 1}))
