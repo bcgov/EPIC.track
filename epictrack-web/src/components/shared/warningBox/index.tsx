@@ -50,7 +50,8 @@ const WarningBox = (props?: WarningBoxProps) => {
             bold={props?.isTitleBold}
             sx={{
               ...(!props?.isTitleBold && {
-                fontSize: "0.875rem",
+                fontSize: tokens.typographyFontSizeSmallBody,
+                lineHeight: tokens.typographyLineHeightSmallBody,
               }),
             }}
           >
