@@ -35,6 +35,17 @@ class EventResponseSchema(
     event_configuration = fields.Nested(EventConfigurationResponseSchema(), dump_only=True)
 
 
+class PhaseMoveResponseSchema(Schema):
+    """A phase whose START or END a change moves."""
+
+    work_phase_id = fields.Int()
+    name = fields.Str()
+    start_from = fields.Date(allow_none=True)
+    start_to = fields.Date(allow_none=True)
+    end_from = fields.Date(allow_none=True)
+    end_to = fields.Date(allow_none=True)
+
+
 class EventDateChangePosibilityCheckResponseSchema(Schema):
     """Schema to response the date check posibilty with the given event details"""
 
@@ -63,6 +74,11 @@ class EventDateChangePosibilityCheckResponseSchema(Schema):
 
     completes_work = fields.Boolean(
         metadata={"description": "Whether this END date would complete the work"}
+    )
+
+    phase_moves = fields.List(
+        fields.Nested(PhaseMoveResponseSchema),
+        metadata={"description": "Under v2, each phase whose START or END the change moves, besides its own date"}
     )
 
     extension_awaiting_approval = fields.Boolean(

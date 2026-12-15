@@ -9,12 +9,17 @@ import {
   MilestoneEvent,
   MilestoneEventDateCheck,
   MilestoneEventInput,
+  PhaseMove,
 } from "models/event";
 import EventConfiguration from "models/eventConfiguration";
 import { POSITION_ENUM } from "models/position";
 import { EVENT_STATUS } from "models/taskEvent";
 import { dayCount, naturalSortCollator } from "utils";
-import { DATE_FORMAT, ROLES } from "constants/application-constant";
+import {
+  DATE_FORMAT,
+  DISPLAY_DATE_FORMAT,
+  ROLES,
+} from "constants/application-constant";
 import { EventCategory, EventRole, EventType } from "./ids";
 
 type Config = EventConfiguration | null | undefined;
@@ -227,6 +232,28 @@ export const extensionEffect = (
     ? `Saving moves the later planned dates ${dayCount(days)}.`
     : "No other dates move.";
 };
+
+const daysMoved = ({ from, to }: { from: string; to: string }) =>
+  Moment(to).diff(Moment(from), "days");
+
+const sideMoved = (side: string, move: { from: string; to: string }) => {
+  const days = daysMoved(move);
+  return `${side} ${dayCount(Math.abs(days))} ${days < 0 ? "earlier" : "later"}, on ${Moment(move.to).format(DISPLAY_DATE_FORMAT)}`;
+};
+
+/** One sentence for each phase a change moves, from the date check. */
+export const phaseMoveLines = (moves: PhaseMove[] | undefined) =>
+  (moves ?? []).map(({ name, start, end }) => {
+    if (start && end && daysMoved(start) === daysMoved(end)) {
+      const days = daysMoved(start);
+      return `${name} will be ${days < 0 ? "pulled back" : "pushed forward"} ${dayCount(Math.abs(days))}, to ${Moment(start.to).format(DISPLAY_DATE_FORMAT)}.`;
+    }
+    const sides = [
+      start && sideMoved("start", start),
+      end && sideMoved("end", end),
+    ].filter(Boolean);
+    return `${name} will ${sides.join(", and ")}.`;
+  });
 
 /** The milestone type a suspended phase must add next. */
 export const findResumptionConfiguration = (configs: EventConfiguration[]) =>

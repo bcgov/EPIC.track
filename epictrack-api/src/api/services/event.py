@@ -636,7 +636,19 @@ class EventService:
             "subsequent_event_push_required": changes.asks_to_push,
             "phase_end_push_required": changes.past_deadline,
             "days_pushed": changes.days_moved,
+            "phase_moves": cls._phase_moves(changes),
         }
+
+    @staticmethod
+    def _phase_moves(changes: Changeset) -> List[dict]:
+        """Each phase whose START or END the change moves, in order, with what its dates were and become."""
+        names = dict(db.session.query(WorkPhase.id, WorkPhase.name).filter(
+            WorkPhase.id.in_(list(changes.boundaries_moved))).all()) if changes.boundaries_moved else {}
+        return [
+            {"work_phase_id": phase_id, "name": names.get(phase_id),
+             **{f"{name}_{end}": day for name, days in moved.items() for end, day in zip(("from", "to"), days)}}
+            for phase_id, moved in changes.boundaries_moved.items()
+        ]
 
     @classmethod
     def _closing_needs(  # pylint: disable=too-many-arguments

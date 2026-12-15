@@ -40,6 +40,7 @@ import {
   isStartOrEndEvent,
   isUnprocessableEventError,
   kindsFor,
+  phaseMoveLines,
   milestoneToRow,
   overageResponsibilityRequired,
   requiresActSection,
@@ -659,5 +660,39 @@ describe("event rules", () => {
       "PCP",
     );
     expect(calendarIconKey(row({}))).to.equal("Milestone");
+  });
+
+  it("says how each phase a change moves will move", () => {
+    expect(
+      phaseMoveLines([
+        {
+          name: "Notification Decision",
+          start: { from: "2026-12-04", to: "2026-11-25" },
+          end: { from: "2026-12-14", to: "2026-12-05" },
+        },
+        {
+          name: "Effects Assessment",
+          start: { from: "2026-11-01", to: "2026-11-02" },
+          end: { from: "2027-03-01", to: "2027-03-02" },
+        },
+        {
+          name: "Notification Decision",
+          start: { from: "2026-12-04", to: "2026-11-25" },
+        },
+        { name: "Intake", end: { from: "2026-11-07", to: "2026-11-05" } },
+        {
+          name: "Review",
+          start: { from: "2026-11-08", to: "2026-11-06" },
+          end: { from: "2027-01-02", to: "2027-01-05" },
+        },
+      ]),
+    ).to.deep.equal([
+      "Notification Decision will be pulled back 9 days, to 25 Nov 2026.",
+      "Effects Assessment will be pushed forward 1 day, to 02 Nov 2026.",
+      "Notification Decision will start 9 days earlier, on 25 Nov 2026.",
+      "Intake will end 2 days earlier, on 05 Nov 2026.",
+      "Review will start 2 days earlier, on 06 Nov 2026, and end 3 days later, on 05 Jan 2027.",
+    ]);
+    expect(phaseMoveLines(undefined)).to.deep.equal([]);
   });
 });

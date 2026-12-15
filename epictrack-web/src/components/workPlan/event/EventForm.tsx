@@ -67,6 +67,7 @@ import {
   isStartEvent as isStartPositionEvent,
   isUnprocessableEventError,
   overageResponsibilityRequired,
+  phaseMoveLines,
   requiresActSection,
   requiresDecisionInputs,
   requiresInterruptionKind,
@@ -354,6 +355,10 @@ const EventForm = ({
         selectedConfiguration,
       ),
     [dateCheckStatus, selectedConfiguration, selectedWorkPhase],
+  );
+  const phaseMoves = useMemo(
+    () => phaseMoveLines(dateCheckStatus?.phase_moves),
+    [dateCheckStatus],
   );
 
   const inputs = useMemo(
@@ -1013,6 +1018,24 @@ const EventForm = ({
                 <WarningBox
                   title="Selecting this date will extend subsequent Milestones beyond the legislated time limit. You might need to add a Time Limit Extension to complete the Phase."
                   isTitleBold={false}
+                />
+              </Grid>
+            </When>
+            <When condition={correcting && phaseMoves.length > 0}>
+              <Grid item xs={12}>
+                <WarningBox
+                  title="Correcting this date moves other phases:"
+                  isTitleBold={false}
+                  subTitle={phaseMoves.map((line) => (
+                    <Box
+                      component="span"
+                      key={line}
+                      data-cy="phase-move"
+                      sx={{ display: "block" }}
+                    >
+                      {line}
+                    </Box>
+                  ))}
                 />
               </Grid>
             </When>

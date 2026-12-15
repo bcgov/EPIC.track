@@ -66,6 +66,17 @@ export interface TrackDateCheckDto {
   overage_responsibility_required?: boolean;
   completes_work?: boolean;
   extension_awaiting_approval?: boolean;
+  phase_moves?: TrackPhaseMoveDto[];
+}
+
+/** PhaseMoveResponseSchema: a date is null where that side doesn't move. */
+export interface TrackPhaseMoveDto {
+  work_phase_id: number;
+  name: string;
+  start_from: string | null;
+  start_to: string | null;
+  end_from: string | null;
+  end_to: string | null;
 }
 
 /** OutcomeConfigurationResponseSchema and ActSectionResponseSchema. */

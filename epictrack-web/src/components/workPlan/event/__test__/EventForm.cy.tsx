@@ -164,6 +164,13 @@ const mountInPhase = (
     </WorkplanContext.Provider>,
   );
 
+const PHASE_MOVES = [
+  {
+    name: "Notification Decision",
+    start: { from: "2026-12-04", to: "2026-11-25" },
+  },
+];
+
 describe("EventForm", () => {
   beforeEach(() => {
     setupIntercepts(endpoints);
@@ -1559,6 +1566,35 @@ describe("correcting a dated milestone", () => {
       });
   });
 
+  it("says which phases a correction moves", () => {
+    withRoles(["correct_dates"]);
+    cy.stub(eventsApi, "getPhaseEngine").resolves("v2");
+    cy.stub(eventsApi, "checkDatePush").resolves({
+      phase_end_push_required: false,
+      subsequent_event_push_required: false,
+      days_pushed: 0,
+      extension_days_required: 0,
+      phase_moves: PHASE_MOVES,
+    });
+
+    mountDated();
+    cy.get('[data-cy="correct-dates"]').click();
+    cy.get("#actual_date")
+      .parents(".MuiFormControl-root")
+      .first()
+      .find("button")
+      .click();
+    cy.contains('[role="gridcell"]', /^25$/).click();
+
+    cy.contains("Correcting this date moves other phases:").should(
+      "be.visible",
+    );
+    cy.get('[data-cy="phase-move"]').should(
+      "have.text",
+      "Notification Decision will start 9 days earlier, on 25 Nov 2026.",
+    );
+  });
+
   it("doesn't offer the correction under v1", () => {
     cy.stub(eventsApi, "getPhaseEngine").resolves("v1");
     withRoles(["correct_dates"]);
@@ -1649,6 +1685,23 @@ describe("recording a later phase's START", () => {
     mountReviewStart();
     openActualDate();
     cy.contains('button[role="gridcell"]', /^7$/).should("not.be.disabled");
+  });
+
+  it("says nothing of the phases recording a date moves", () => {
+    cy.stub(eventsApi, "getPhaseEngine").resolves("v2");
+    cy.stub(eventsApi, "checkDatePush").as("check").resolves({
+      phase_end_push_required: false,
+      subsequent_event_push_required: false,
+      days_pushed: 0,
+      extension_days_required: 0,
+      phase_moves: PHASE_MOVES,
+    });
+    mountReviewStart();
+    openActualDate();
+    cy.contains('button[role="gridcell"]', /^7$/).click();
+
+    cy.get("@check").should("have.been.called");
+    cy.contains("moves other phases").should("not.exist");
   });
 
   it("starts at the phase's start under v1", () => {

@@ -590,6 +590,31 @@ def test_correcting_a_start_moves_the_end_dated_with_it():
     assert _planned(changes) == {23: 38, 31: 39, 32: 48, 33: 58}
 
 
+def _moved(changes):
+    return {phase_id: {name: tuple((day - DAY_0).days for day in days) for name, days in moved.items()}
+            for phase_id, moved in changes.boundaries_moved.items()}
+
+
+def test_the_changeset_names_the_phase_boundaries_a_corrected_end_moves():
+    """The next phase's START and the phases after it, but not the END being corrected."""
+    changes = _change(_recorded(), 13, actual=12, correcting=True)
+
+    assert _moved(changes) == {2: {"start": (11, 13), "end": (40, 42)}, 3: {"start": (41, 43), "end": (60, 62)}}
+    assert list(changes.boundaries_moved) == [2, 3]
+
+
+def test_the_changeset_names_the_phase_boundaries_a_corrected_start_moves():
+    """The previous phase's END, and this phase's END on its deadline, but not the START being corrected."""
+    changes = _change(_recorded(), 21, actual=9, correcting=True)
+
+    assert _moved(changes) == {1: {"end": (10, 8)}, 2: {"end": (40, 38)}, 3: {"start": (41, 39), "end": (60, 58)}}
+
+
+def test_a_change_inside_a_phase_moves_no_boundary():
+    """Moving an intermediate milestone alone leaves every START and END where it was."""
+    assert not _change(_work(), 22, day=25).boundaries_moved
+
+
 def test_a_correction_never_moves_another_actual_date():
     """One the correction would leave outside its phase is named, so the Lead corrects it too."""
     plan = _recorded()

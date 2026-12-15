@@ -23,7 +23,7 @@ from api.models.event_template import EventPositionEnum, EventTemplateVisibility
 from api.workplan import engine
 from api.workplan.shared_limits import sharing_phases
 from tests.unit.workplan.work_plan_api import (
-    boundary, close_late, events, first_work, first_work_with, phases, record_responsibility, under_way)
+    boundary, check, close_late, events, first_work, first_work_with, phases, record_responsibility, under_way)
 from tests.utilities.factory_scenarios import TestJwtClaims
 from tests.utilities.factory_utils import factory_auth_header
 
@@ -76,6 +76,23 @@ def test_correcting_an_end_needs_correct_dates_and_moves_the_start_dated_with_it
     assert saved.status_code == HTTPStatus.OK, saved.json
     assert session.get(Event, start_id).actual_date.date() == (end.actual_date + timedelta(days=3)).date()
     assert session.get(Event, second_end_id).anticipated_date.date() == (planned_end + timedelta(days=2)).date()
+
+
+@pytest.mark.usefixtures("v2")
+def test_the_check_names_each_phase_a_correction_moves(client, auth_header, session):
+    """The next phase is pulled back with the corrected END, which isn't listed itself."""
+    work, first, second, end = _first_phase_recorded(client, auth_header, session)
+    start = boundary(second, EventPositionEnum.START)
+    later = [phase.id for phase in phases(work)[1:]]
+
+    answer = check(client, auth_header, session, _fields(end, actual_date=end.actual_date - timedelta(days=2)), end.id)
+
+    moves = answer["phase_moves"]
+    assert moves[0]["work_phase_id"] == second.id and moves[0]["name"] == second.name
+    assert (moves[0]["start_from"], moves[0]["start_to"]) == (
+        start.actual_date.date().isoformat(), (start.actual_date - timedelta(days=2)).date().isoformat())
+    assert [move["work_phase_id"] for move in moves] == later[:len(moves)]
+    assert first.id not in [move["work_phase_id"] for move in moves]
 
 
 def _second_phase_milestone(work_phases):
