@@ -141,9 +141,13 @@ const PhaseAccordion = ({
   const isNextEventEndEvent =
     phase.next_milestone === phase.end_milestone?.name;
   const sharesTimeLimitWith = phase.shares_time_limit_with ?? [];
+  // extension_days is already summed across the phases sharing the limit.
+  const sharedExtensionDays = phase.extension_days ?? 0;
   const sharedTimeLimitNote =
     sharesTimeLimitWith.length > 0 && phase.shared_time_limit != null
-      ? `Shares a ${phase.shared_time_limit}-day time limit with ${sharesTimeLimitWith.join(", ")}.`
+      ? sharedExtensionDays > 0
+        ? `Shares a ${phase.shared_time_limit} + ${sharedExtensionDays}-day time limit with ${sharesTimeLimitWith.join(", ")}. The ${dayCount(sharedExtensionDays)} ${sharedExtensionDays === 1 ? "is" : "are"} from Time Limit Extensions.`
+        : `Shares a ${phase.shared_time_limit}-day time limit with ${sharesTimeLimitWith.join(", ")}.`
       : "";
 
   const isSelectedPhase = useMemo<boolean>(

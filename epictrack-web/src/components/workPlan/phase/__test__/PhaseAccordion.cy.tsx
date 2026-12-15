@@ -370,11 +370,39 @@ describe("PhaseAccordion", () => {
     mountOverPhase({ legislated: true }, 0, {
       shares_time_limit_with: ["Minister's Designation Decision"],
       shared_time_limit: 30,
+      extension_days: 0,
     });
 
     cy.contains(note).should("not.exist");
     cy.get(`[aria-label="${note}"]`).trigger("mouseover");
     cy.contains(note).should("be.visible");
+  });
+
+  it("adds the shared time limit's dated extensions, whichever phase they're in", () => {
+    const note =
+      "Shares a 60 + 10-day time limit with Notification Review. The 10 days are from Time Limit Extensions.";
+    cy.viewport(1440, 900);
+    mountOverPhase({ legislated: true }, 0, {
+      shares_time_limit_with: ["Notification Review"],
+      shared_time_limit: 60,
+      extension_days: 10,
+      awaiting_extension_days: 5,
+    });
+
+    cy.get(`[aria-label="${note}"]`).trigger("mouseover");
+    cy.contains(note).should("be.visible");
+  });
+
+  it("says a single extension day is from an extension", () => {
+    const note =
+      "Shares a 60 + 1-day time limit with Notification Review. The 1 day is from Time Limit Extensions.";
+    mountOverPhase({ legislated: true }, 0, {
+      shares_time_limit_with: ["Notification Review"],
+      shared_time_limit: 60,
+      extension_days: 1,
+    });
+
+    cy.get(`[aria-label="${note}"]`).should("exist");
   });
 
   it("says nothing of sharing for a phase with a time limit of its own", () => {
