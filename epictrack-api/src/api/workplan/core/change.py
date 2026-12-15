@@ -85,6 +85,8 @@ class Changeset:  # pylint: disable=too-many-instance-attributes
     work_start_locked: bool = False
     # {phase id: its END's actual date} for the phases this change completes, for the overage gate
     closed_phases: Dict[int, date] = field(default_factory=dict)
+    # The STARTs recorded with the END before them, whose own outcomes are still to run.
+    recorded_starts: Set[Key] = field(default_factory=set)
     days_moved: int = 0
     # Later planned milestones in the phase would move with a push.
     asks_to_push: bool = False
@@ -638,5 +640,7 @@ class _Planner(OutcomeEffects):  # pylint: disable=too-many-instance-attributes
         if self.plan.work_start != before.work_start:
             result.work_start = self.plan.work_start
         result.work_start_locked = self.plan.work_start_locked and not before.work_start_locked
+        # Without those in a phase the outcome skipped or added.
+        result.recorded_starts = self.recorded_starts & set(result.milestones)
         self._effect_changes(result)
         return result

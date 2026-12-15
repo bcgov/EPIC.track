@@ -83,7 +83,7 @@ def test_skipping_the_next_phase_closes_the_gap():
     assert (changes.skipped_phases, changes.skipped) == ({2}, {21, 22, 24, 23})
     assert _actual(changes) == {13: 10, 31: 11}
     assert _planned(changes) == {32: 20, 33: 30}
-    assert changes.current_phase_id == 3
+    assert (changes.current_phase_id, changes.recorded_starts) == (3, {31})
 
 
 def test_a_milestone_can_skip_its_own_phase():
