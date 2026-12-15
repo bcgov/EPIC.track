@@ -1559,8 +1559,8 @@ describe("correcting a dated milestone", () => {
       });
   });
 
-  it("doesn't offer the correction under v1, or without correct_dates", () => {
-    const engine = cy.stub(eventsApi, "getPhaseEngine").resolves("v1");
+  it("doesn't offer the correction under v1", () => {
+    cy.stub(eventsApi, "getPhaseEngine").resolves("v1");
     withRoles(["correct_dates"]);
     mountDated();
     cy.get('input[placeholder="Title"]').should(
@@ -1568,16 +1568,16 @@ describe("correcting a dated milestone", () => {
       "Decision issued",
     );
     cy.get('[data-cy="correct-dates"]').should("not.exist");
+  });
 
-    cy.then(() => {
-      engine.resolves("v2");
-      withRoles([]);
-    });
+  it("doesn't offer the correction to extended_edit alone", () => {
+    cy.stub(eventsApi, "getPhaseEngine").resolves("v2");
+    withRoles(["correct_dates"]);
     mountDated();
-    cy.get('input[placeholder="Title"]').should(
-      "have.value",
-      "Decision issued",
-    );
+    // Offered first, so the form has loaded v2 before the role goes.
+    cy.get('[data-cy="correct-dates"]').should("exist");
+
+    cy.then(() => withRoles(["extended_edit"]));
     cy.get('[data-cy="correct-dates"]').should("not.exist");
   });
 });
