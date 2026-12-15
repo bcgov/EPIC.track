@@ -334,7 +334,7 @@ class EventService:
         """Save a milestone's dates through the v2 planner, with everything they move."""
         dating = event.actual_date is None and data.get("actual_date") is not None
         if cls._is_correction(event, data):
-            authorisation.check_auth(one_of_roles=(KeycloakRole.EXTENDED_EDIT.value,), work_id=event.work_id)
+            authorisation.check_auth(one_of_roles=(KeycloakRole.CORRECT_DATES.value,), work_id=event.work_id)
         effects, rows = WorkPlanRepository.outcome_effects(
             event.event_configuration_id, data.get("outcome_id")) if dating else ([], [])
         changes = None if current_app.config["SKIP_EVENT_LOGIC"] else cls._plan_change(
@@ -1766,7 +1766,7 @@ class EventService:
         if event.actual_date:
             if not runs_v2():
                 raise UnprocessableEntityError("Locked events cannot be deleted")
-            authorisation.check_auth(one_of_roles=(KeycloakRole.EXTENDED_EDIT.value,), work_id=event.work_id)
+            authorisation.check_auth(one_of_roles=(KeycloakRole.CORRECT_DATES.value,), work_id=event.work_id)
             return cls._delete_event_from_plan(event)
         demi_marks.mark_rows(events, demi_marks.DELETE)
         events.update({"is_active": False, "is_deleted": True})

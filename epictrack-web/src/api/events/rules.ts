@@ -14,7 +14,7 @@ import EventConfiguration from "models/eventConfiguration";
 import { POSITION_ENUM } from "models/position";
 import { EVENT_STATUS } from "models/taskEvent";
 import { dayCount, naturalSortCollator } from "utils";
-import { DATE_FORMAT } from "constants/application-constant";
+import { DATE_FORMAT, ROLES } from "constants/application-constant";
 import { EventCategory, EventRole, EventType } from "./ids";
 
 type Config = EventConfiguration | null | undefined;
@@ -76,15 +76,15 @@ export const kindsFor = (kinds: InterruptionKind[], role?: string | null) =>
 
 export const PHASE_ENGINE_V2 = "v2";
 
-/** Under v2, an extended_edit user can correct a dated milestone, or delete one, and the dates re-plan. */
+/** Under v2, a correct_dates user can correct a dated milestone, or delete one, and the dates re-plan. */
 export const canChangeRecord = (
   event: MilestoneEvent | undefined,
   phaseEngine: string | undefined,
-  extendedEditor: boolean,
+  roles: string[],
 ) =>
   Boolean(event?.actual_date) &&
   phaseEngine === PHASE_ENGINE_V2 &&
-  extendedEditor;
+  roles.includes(ROLES.CORRECT_DATES);
 
 /** A suspension's cause is needed when its actual date is entered. */
 export const requiresInterruptionKind = (

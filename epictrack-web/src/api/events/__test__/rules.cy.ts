@@ -341,16 +341,21 @@ describe("event rules", () => {
     ).to.equal(phaseStart);
   });
 
-  it("lets an extended_edit user change a dated milestone under v2 only", () => {
+  it("lets a correct_dates user change a dated milestone under v2 only", () => {
     const dated = {
       ...milestone(config()),
       actual_date: "2026-04-02T07:00:00.000Z",
     } as MilestoneEvent;
-    expect(canChangeRecord(dated, "v2", true)).to.equal(true);
-    expect(canChangeRecord(dated, "v1", true)).to.equal(false);
-    expect(canChangeRecord(dated, undefined, true)).to.equal(false);
-    expect(canChangeRecord(dated, "v2", false)).to.equal(false);
-    expect(canChangeRecord(milestone(config()), "v2", true)).to.equal(false);
+    const corrector = ["edit", "correct_dates"];
+    expect(canChangeRecord(dated, "v2", corrector)).to.equal(true);
+    expect(canChangeRecord(dated, "v1", corrector)).to.equal(false);
+    expect(canChangeRecord(dated, undefined, corrector)).to.equal(false);
+    expect(canChangeRecord(dated, "v2", ["edit", "extended_edit"])).to.equal(
+      false,
+    );
+    expect(canChangeRecord(milestone(config()), "v2", corrector)).to.equal(
+      false,
+    );
   });
 
   it("lets the running suspension's estimate be revised", () => {

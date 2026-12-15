@@ -166,14 +166,15 @@ def test_a_comment_period_extension_leaves_the_end_where_it_is(client, auth_head
 
 
 def test_a_dated_extension_s_days_are_a_correction(client, auth_header, jwt, session):
-    """Only an extended_edit user can change them once it's dated, and the END on its deadline moves with them."""
+    """Only a correct_dates user can change them once it's dated, and the END on its deadline moves with them."""
     _, (phase, _, configuration) = first_work_with(
         client, auth_header, session, _legislated_with(_role(TIME_LIMIT_EXTENSION)))
     end = boundary(phase, EventPositionEnum.END).id
     request = _request(configuration, boundary(phase, EventPositionEnum.START).anticipated_date + timedelta(days=2), 10)
     added = _add(client, auth_header, session, phase.id, request)
     extended = _planned([end], session)[end]
-    editor = {**TestJwtClaims.staff_admin_role, "realm_access": {"roles": ["staff", "create", "edit", "view"]}}
+    editor = {**TestJwtClaims.staff_admin_role,
+              "realm_access": {"roles": ["staff", "create", "edit", "extended_edit", "view"]}}
 
     refused = _save(client, factory_auth_header(jwt=jwt, claims=editor), session, added.json["id"],
                     {**request, "number_of_days": 12})

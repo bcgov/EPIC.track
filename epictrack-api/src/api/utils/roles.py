@@ -25,6 +25,7 @@ class Role(Enum):
     DELETE = 'delete'
     EDIT = 'edit'
     EXTENDED_EDIT = 'extended_edit'
+    CORRECT_DATES = 'correct_dates'
     MANAGE_USERS = 'manage_users'
 
 

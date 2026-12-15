@@ -40,10 +40,8 @@ import { EventContext } from "./EventContext";
 import {
   COMMON_ERROR_MESSAGE,
   MIN_WORK_START_DATE,
-  ROLES,
 } from "../../../constants/application-constant";
 import { useAppSelector } from "../../../hooks";
-import { hasPermission } from "../../shared/restricted";
 import { usePhaseEngine } from "./usePhaseEngine";
 import { EVENT_TYPE } from "../phase/type";
 import { OUTCOME_ID } from "./constants";
@@ -997,12 +995,7 @@ const EventForm = ({
             </Grid>
             <When
               condition={
-                !correcting &&
-                canChangeRecord(
-                  event,
-                  phaseEngine,
-                  hasPermission({ roles, allowed: [ROLES.EXTENDED_EDIT] }),
-                )
+                !correcting && canChangeRecord(event, phaseEngine, roles)
               }
             >
               <Grid item xs={12}>

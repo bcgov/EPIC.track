@@ -1525,8 +1525,8 @@ describe("correcting a dated milestone", () => {
       </WorkplanContext.Provider>,
     );
 
-  it("lets an extended_edit user correct the recorded date under v2, with no lock dialog", () => {
-    withRoles(["extended_edit"]);
+  it("lets a correct_dates user correct the recorded date under v2, with no lock dialog", () => {
+    withRoles(["correct_dates"]);
     cy.stub(eventsApi, "getPhaseEngine").resolves("v2");
     cy.stub(eventsApi, "checkDatePush").resolves({
       phase_end_push_required: false,
@@ -1559,9 +1559,9 @@ describe("correcting a dated milestone", () => {
       });
   });
 
-  it("doesn't offer the correction under v1, or without extended_edit", () => {
+  it("doesn't offer the correction under v1, or without correct_dates", () => {
     const engine = cy.stub(eventsApi, "getPhaseEngine").resolves("v1");
-    withRoles(["extended_edit"]);
+    withRoles(["correct_dates"]);
     mountDated();
     cy.get('input[placeholder="Title"]').should(
       "have.value",
