@@ -41,6 +41,7 @@ import {
   isUnprocessableEventError,
   kindsFor,
   phaseMoveLines,
+  correctionMoves,
   milestoneToRow,
   overageResponsibilityRequired,
   requiresActSection,
@@ -694,5 +695,31 @@ describe("event rules", () => {
       "Review will start 2 days earlier, on 06 Nov 2026, and end 3 days later, on 05 Jan 2027.",
     ]);
     expect(phaseMoveLines(undefined)).to.deep.equal([]);
+  });
+
+  it("keeps apart the phases that move only with the later milestones", () => {
+    const intake = {
+      name: "Intake",
+      end: { from: "2026-11-07", to: "2026-11-09" },
+    };
+    const review = {
+      name: "Review",
+      start: { from: "2026-11-08", to: "2026-11-10" },
+      end: { from: "2027-01-02", to: "2027-01-04" },
+    };
+
+    expect(
+      correctionMoves({
+        phase_moves: [intake],
+        phase_moves_with_push: [intake, review],
+      }),
+    ).to.deep.equal({
+      alone: ["Intake will end 2 days later, on 09 Nov 2026."],
+      withPush: ["Review will be pushed forward 2 days, to 10 Nov 2026."],
+    });
+    expect(correctionMoves(undefined)).to.deep.equal({
+      alone: [],
+      withPush: [],
+    });
   });
 });

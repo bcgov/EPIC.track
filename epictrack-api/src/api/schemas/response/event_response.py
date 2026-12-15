@@ -78,7 +78,13 @@ class EventDateChangePosibilityCheckResponseSchema(Schema):
 
     phase_moves = fields.List(
         fields.Nested(PhaseMoveResponseSchema),
-        metadata={"description": "Under v2, each phase whose START or END the change moves, besides its own date"}
+        metadata={"description": "Under v2, each phase whose START or END the change moves, besides its own date, "
+                                 "if the later milestones don't move with it"}
+    )
+
+    phase_moves_with_push = fields.List(
+        fields.Nested(PhaseMoveResponseSchema),
+        metadata={"description": "Under v2, the same if the later milestones move with it, when that's offered"}
     )
 
     extension_awaiting_approval = fields.Boolean(

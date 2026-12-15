@@ -91,8 +91,26 @@ def test_the_check_names_each_phase_a_correction_moves(client, auth_header, sess
     assert moves[0]["work_phase_id"] == second.id and moves[0]["name"] == second.name
     assert (moves[0]["start_from"], moves[0]["start_to"]) == (
         start.actual_date.date().isoformat(), (start.actual_date - timedelta(days=2)).date().isoformat())
-    assert [move["work_phase_id"] for move in moves] == later[:len(moves)]
+    assert [move["work_phase_id"] for move in moves] == later
     assert first.id not in [move["work_phase_id"] for move in moves]
+
+
+@pytest.mark.usefixtures("v2")
+def test_the_check_keeps_apart_the_phases_only_the_push_moves(client, auth_header, session):
+    """Correcting the first START moves the later phases only if the later milestones move with it."""
+    work = first_work(client, auth_header, session, "Correct the first start")
+    start = boundary(phases(work)[0], EventPositionEnum.START)
+    saved = _save(client, auth_header, session, start.id, _fields(start, actual_date=start.anticipated_date))
+    assert saved.status_code == HTTPStatus.OK, saved.json
+    start = session.get(Event, start.id)
+    every = [phase.id for phase in phases(work)]
+
+    answer = check(client, auth_header, session, _fields(start, actual_date=start.actual_date + timedelta(days=2)),
+                   start.id)
+
+    assert answer["subsequent_event_push_required"]
+    assert answer["phase_moves"] == []
+    assert [move["work_phase_id"] for move in answer["phase_moves_with_push"]] == every
 
 
 def _second_phase_milestone(work_phases):

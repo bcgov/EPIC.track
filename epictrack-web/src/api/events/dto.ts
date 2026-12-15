@@ -67,6 +67,7 @@ export interface TrackDateCheckDto {
   completes_work?: boolean;
   extension_awaiting_approval?: boolean;
   phase_moves?: TrackPhaseMoveDto[];
+  phase_moves_with_push?: TrackPhaseMoveDto[];
 }
 
 /** PhaseMoveResponseSchema: a date is null where that side doesn't move. */

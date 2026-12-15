@@ -170,6 +170,10 @@ const PHASE_MOVES = [
     start: { from: "2026-12-04", to: "2026-11-25" },
   },
 ];
+const PUSHED_MOVE = {
+  name: "Effects Assessment",
+  end: { from: "2027-01-02", to: "2027-01-05" },
+};
 
 describe("EventForm", () => {
   beforeEach(() => {
@@ -1566,15 +1570,15 @@ describe("correcting a dated milestone", () => {
       });
   });
 
-  it("says which phases a correction moves", () => {
+  const correctTo25 = (moves: object) => {
     withRoles(["correct_dates"]);
     cy.stub(eventsApi, "getPhaseEngine").resolves("v2");
     cy.stub(eventsApi, "checkDatePush").resolves({
       phase_end_push_required: false,
-      subsequent_event_push_required: false,
+      subsequent_event_push_required: true,
       days_pushed: 0,
       extension_days_required: 0,
-      phase_moves: PHASE_MOVES,
+      ...moves,
     });
 
     mountDated();
@@ -1585,10 +1589,34 @@ describe("correcting a dated milestone", () => {
       .find("button")
       .click();
     cy.contains('[role="gridcell"]', /^25$/).click();
+  };
 
-    cy.contains("Correcting this date moves other phases:").should(
+  it("says which phases a correction moves, and which only with the later milestones", () => {
+    correctTo25({
+      phase_moves: PHASE_MOVES,
+      phase_moves_with_push: [...PHASE_MOVES, PUSHED_MOVE],
+    });
+
+    cy.contains("Correcting this date moves these phases:").should(
       "be.visible",
     );
+    cy.contains("If all subsequent Milestones are updated too:").should(
+      "be.visible",
+    );
+    cy.get('[data-cy="phase-move"]').should(($lines) =>
+      expect($lines.toArray().map((line) => line.textContent)).to.deep.equal([
+        "Notification Decision will start 9 days earlier, on 25 Nov 2026.",
+        "Effects Assessment will end 3 days later, on 05 Jan 2027.",
+      ]),
+    );
+  });
+
+  it("says when only updating the later milestones moves other phases", () => {
+    correctTo25({ phase_moves: [], phase_moves_with_push: PHASE_MOVES });
+
+    cy.contains(
+      "If all subsequent Milestones are updated, correcting this date moves these phases:",
+    ).should("be.visible");
     cy.get('[data-cy="phase-move"]').should(
       "have.text",
       "Notification Decision will start 9 days earlier, on 25 Nov 2026.",
@@ -1701,7 +1729,7 @@ describe("recording a later phase's START", () => {
     cy.contains('button[role="gridcell"]', /^7$/).click();
 
     cy.get("@check").should("have.been.called");
-    cy.contains("moves other phases").should("not.exist");
+    cy.get('[data-cy="phase-move"]').should("not.exist");
   });
 
   it("starts at the phase's start under v1", () => {

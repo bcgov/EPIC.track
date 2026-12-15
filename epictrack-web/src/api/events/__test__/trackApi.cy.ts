@@ -182,6 +182,16 @@ describe("Track events api", () => {
             end_to: "2027-01-05",
           },
         ],
+        phase_moves_with_push: [
+          {
+            work_phase_id: 14,
+            name: "Review",
+            start_from: "2027-01-06",
+            start_to: "2027-01-09",
+            end_from: "2027-03-01",
+            end_to: "2027-03-04",
+          },
+        ],
       },
     ).as("check");
     cy.intercept(
@@ -315,6 +325,13 @@ describe("Track events api", () => {
             end: { from: "2027-01-02", to: "2027-01-05" },
           },
         ],
+        phase_moves_with_push: [
+          {
+            name: "Review",
+            start: { from: "2027-01-06", to: "2027-01-09" },
+            end: { from: "2027-03-01", to: "2027-03-04" },
+          },
+        ],
       },
     );
     cy.wait("@check").then(({ request }) => {
@@ -346,6 +363,7 @@ describe("Track events api", () => {
         completes_work: false,
         extension_awaiting_approval: false,
         phase_moves: [],
+        phase_moves_with_push: [],
       },
     );
   });

@@ -134,6 +134,7 @@ export const toDateCheck = (
   completes_work: dto.completes_work ?? false,
   extension_awaiting_approval: dto.extension_awaiting_approval ?? false,
   phase_moves: (dto.phase_moves ?? []).map(toPhaseMove),
+  phase_moves_with_push: (dto.phase_moves_with_push ?? []).map(toPhaseMove),
 });
 
 export const toInterruptionKind = (

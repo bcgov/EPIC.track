@@ -255,6 +255,19 @@ export const phaseMoveLines = (moves: PhaseMove[] | undefined) =>
     return `${name} will ${sides.join(", and ")}.`;
   });
 
+/** The phases a correction moves either way, then those only the push adds. */
+export const correctionMoves = (
+  check:
+    | Pick<MilestoneEventDateCheck, "phase_moves" | "phase_moves_with_push">
+    | undefined,
+) => {
+  const alone = phaseMoveLines(check?.phase_moves);
+  const withPush = phaseMoveLines(check?.phase_moves_with_push).filter(
+    (line) => !alone.includes(line),
+  );
+  return { alone, withPush };
+};
+
 /** The milestone type a suspended phase must add next. */
 export const findResumptionConfiguration = (configs: EventConfiguration[]) =>
   configs.find((config) => config.role === EventRole.TIME_LIMIT_RESUMPTION);
