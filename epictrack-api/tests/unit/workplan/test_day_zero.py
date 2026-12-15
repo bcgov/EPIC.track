@@ -13,16 +13,17 @@
 # limitations under the License.
 """Tests for where each legislated phase's Day Zero falls: on its START, or the day before it."""
 from datetime import timedelta
+from http import HTTPStatus
 
 import pytest
 
-from api.models import TemplatePhase, WorkPhase, WorkType
+from api.models import OutcomeConfiguration, OutcomeEffect, TemplatePhase, WorkPhase, WorkType
 from api.models.event_template import EventPositionEnum
 from api.models.template_phase import DayBasis, TimeLimitKind
 from api.workplan import engine
 from api.workplan.commands import backfill_works, replan_works
 from api.workplan.work_plan_repository import WorkPlanRepository
-from tests.unit.workplan.work_plan_api import boundary, create_work, phases
+from tests.unit.workplan.work_plan_api import boundary, create_work, end_request, phases, save
 from tests.utilities.migrations import load_migration
 
 START, END = EventPositionEnum.START, EventPositionEnum.END
@@ -80,6 +81,32 @@ def test_a_time_limit_runs_from_the_decision_the_day_before_the_phase_starts(
 
     assert last_day - day_zero == timedelta(days=phase.number_of_days)
     assert WorkPlanRepository.load(phase.work_id).phase(phase.id).starts_after_day_zero
+
+
+@pytest.mark.usefixtures("v2")
+def test_a_phase_an_outcome_adds_counts_from_its_template_s_day_zero(client, auth_header, session):
+    """A second Early Engagement added after the intake, which has no time limit, still has its Day Zero the day before."""
+    work = _work(client, auth_header, session, "Assessment", "Adds an Early Engagement")
+    intake, engagement = phases(work)[:2]
+    start, end = boundary(intake, START), boundary(intake, END)
+    start.actual_date = start.anticipated_date
+    outcome = OutcomeConfiguration(event_configuration_id=end.event_configuration_id, name="Engage again", sort_order=99)
+    session.add(outcome)
+    session.flush()
+    session.add(OutcomeEffect(outcome_configuration_id=outcome.id, sort_order=1, kind="ADD_PHASES", params={},
+                              target_template_phase_id=engagement.template_phase_id))
+    session.commit()
+    work_id, sort_order, engagement_id = work.id, intake.sort_order, engagement.id
+    request = {**end_request(end, end.anticipated_date), "outcome_id": outcome.id}
+
+    saved = save(client, auth_header, session, end.id, request)
+
+    assert saved.status_code == HTTPStatus.OK, saved.json
+    session.expire_all()
+    added = WorkPhase.query.filter(WorkPhase.work_id == work_id, WorkPhase.sort_order > sort_order).order_by(
+        WorkPhase.sort_order).first()
+    assert (added.id != engagement_id, added.name) == (True, "Early Engagement")
+    assert (added.day_basis, _length(added)) == (DayBasis.ONE, added.number_of_days - 1)
 
 
 def test_backfill_then_re_plan_moves_a_running_work_s_deadlines_a_day_earlier(app, client, auth_header, session, v2):

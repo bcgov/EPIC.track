@@ -58,6 +58,8 @@ Migration `4b7e0d92c6a1` corrects the templates for Early Engagement (Assessment
 
 Run the backfill and `replan-works --apply` close together. In between, these phases' planned ENDs are a day past their deadlines, and an extension doesn't move them.
 
+The backfill also moves one review phase to Day Zero: in Project Notification and Minister's Designation works whose Intake was skipped by a "Direct Submission" outcome. Its deadline becomes a day later, but the re-plan leaves its planned END a day short of it and doesn't list it. No time limit is broken. Tell the Leads of any work still in that review, who can move the END a day later.
+
 ## Telling users
 
 Under v2, a completed Day One phase counts its start day too, so it shows one more day taken than under v1. A few completed legislated phases show as over their time limit for the first time.
