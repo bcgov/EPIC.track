@@ -3,6 +3,8 @@ import { WorkPhaseAdditionalInfo } from "../models/work";
 
 interface UsePhaseTimelineParams {
   workPhases: WorkPhaseAdditionalInfo[];
+  // Withdrawn or terminated: the milestone that ended the work closed its last phase, whatever its time.
+  endedEarly?: boolean;
 }
 
 interface UsePhaseTimelineReturn {
@@ -14,6 +16,7 @@ interface UsePhaseTimelineReturn {
 
 export const usePhaseTimeline = ({
   workPhases,
+  endedEarly = false,
 }: UsePhaseTimelineParams): UsePhaseTimelineReturn => {
   const currentAndFuturePhases: WorkPhaseAdditionalInfo[] = useMemo(
     () => workPhases.filter((p) => !p.work_phase.is_completed),
@@ -32,9 +35,10 @@ export const usePhaseTimeline = ({
         (p) =>
           p.work_phase.is_completed &&
           p.work_phase.legislated &&
-          (p.extension_days_needed ?? 0) > 0,
+          (p.extension_days_needed ?? 0) > 0 &&
+          !(endedEarly && p.is_last_phase),
       ),
-    [workPhases],
+    [workPhases, endedEarly],
   );
 
   const isDecisionComplete = useMemo(() => {

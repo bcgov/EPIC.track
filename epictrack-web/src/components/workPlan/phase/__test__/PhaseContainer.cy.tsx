@@ -114,6 +114,7 @@ describe("PhaseContainer", () => {
     workPhases: any[],
     currentWorkPhaseId?: number,
     isCompleted = false,
+    workState?: string,
   ) =>
     cy.mount(
       <Router>
@@ -126,6 +127,7 @@ describe("PhaseContainer", () => {
               title: "Test Work",
               current_work_phase_id: currentWorkPhaseId,
               is_completed: isCompleted,
+              work_state: workState,
             } as any,
             workPhases,
             selectedWorkPhase: {
@@ -224,6 +226,56 @@ describe("PhaseContainer", () => {
       ],
       undefined,
       true,
+    );
+
+    cy.contains("Date Miscalculation").should("exist");
+  });
+
+  ["WITHDRAWN", "TERMINATED"].forEach((workState) => {
+    it(`doesn't flag a ${workState.toLowerCase()} work for the phase it ended in running over its time`, () => {
+      mountPhases(
+        [
+          completedPhase(1, "Pre-EA", { days_taken: 80 }),
+          lastPhase(2, "Early Engagement", {
+            days_taken: 460,
+            total_number_of_days: 90,
+            extension_days_needed: 370,
+          }),
+        ],
+        undefined,
+        true,
+        workState,
+      );
+
+      cy.contains("Early Engagement").should("exist");
+      cy.contains("Date Miscalculation").should("not.exist");
+    });
+
+    it(`flags a ${workState.toLowerCase()} work with an earlier phase over its time`, () => {
+      mountPhases(
+        [
+          completedPhase(1, "Early Engagement", {
+            days_taken: 95,
+            total_number_of_days: 90,
+            extension_days_needed: 5,
+          }),
+          lastPhase(2, "Process Planning", { days_taken: 30 }),
+        ],
+        undefined,
+        true,
+        workState,
+      );
+
+      cy.contains("Date Miscalculation").should("exist");
+    });
+  });
+
+  it("flags a closed work with a phase over its time", () => {
+    mountPhases(
+      [lastPhase(3, "Referral", { days_taken: 12, extension_days_needed: 2 })],
+      undefined,
+      true,
+      "CLOSED",
     );
 
     cy.contains("Date Miscalculation").should("exist");
