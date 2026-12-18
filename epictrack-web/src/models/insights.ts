@@ -81,25 +81,41 @@ export type ProjectBySubtype = {
   sub_type_id: number;
 };
 
-export type PhasesByMedianOverage = {
-  phase_id: number;
-  phase: string;
-  count: number;
-  total_overage: number;
-  median_overage: number;
-  iqr_low: number;
-  iqr_high: number;
+export type TimeLimitStatus =
+  "WITHIN" | "EXTENDED" | "AWAITING_APPROVAL" | "NOT_COVERED";
+
+export type TimeLimitExtension = {
+  days: number;
+  actual_date: string | null;
+  act_section: string | null;
+  reason: string | null;
 };
 
-export type ResponsibilityByWorktypePhase = {
-  responsibility_id: number;
-  responsibility_name: string;
-  count: number;
-};
-
-export type MedianOverageByWorktype = {
-  phase: string;
-  work_type: string;
-  median_overage: number;
-  phase_sort_order?: number;
+// One completed time limit: a phase, or the phases sharing one.
+export type PhaseTimeLimitInsight = {
+  work_id: number;
+  work_title: string;
+  work_type_name: string | null;
+  ea_act_name: string | null;
+  work_lead_name: string | null;
+  eao_team_name: string | null;
+  work_is_active: boolean;
+  work_phase_ids: number[];
+  phase_name: string;
+  legislated: boolean;
+  start_date: string | null;
+  end_date: string | null;
+  year_closed: number | null;
+  time_limit: number;
+  extension_days: number;
+  awaiting_extension_days: number;
+  suspended_days: number;
+  time_allowed: number;
+  days_taken: number;
+  days_over_limit: number;
+  days_over_allowed: number;
+  status: TimeLimitStatus;
+  responsibilities: string[];
+  responsibility_notes: string[];
+  extensions: TimeLimitExtension[];
 };

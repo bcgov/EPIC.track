@@ -90,3 +90,13 @@ class PhaseInsightRequestQueryParameterSchema(RequestQueryParameterSchema):
         required=False,
         missing=None
     )
+
+
+class PhaseTimeLimitInsightQueryParameterSchema(RequestQueryParameterSchema):
+    """Phase time limit insight query parameter schema"""
+
+    staff_id = fields.Int(
+        metadata={"description": "Staff ID to filter by (optional)"},
+        required=False,
+        missing=None
+    )

@@ -42,6 +42,7 @@ from .insight_request import (
     ProjectInsightRequestQueryParameterSchema,
     WorkInsightRequestQueryParameterSchema,
     PhaseInsightRequestQueryParameterSchema,
+    PhaseTimeLimitInsightQueryParameterSchema,
 )
 from .outcome_configuration_request import (
     OutcomeConfigurationBodyParameterSchema,

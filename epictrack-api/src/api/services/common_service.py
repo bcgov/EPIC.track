@@ -20,6 +20,11 @@ def find_event_date(event) -> datetime:
     return event.actual_date if event.actual_date else event.anticipated_date
 
 
+def event_sort_key(event):
+    """Sorts events as event_compare_func does: by date, then id."""
+    return find_event_date(event).date(), event.id
+
+
 def event_compare_func(event_x, event_y):
     """Compare function for event sort"""
     if (find_event_date(event_x).date() - find_event_date(event_y).date()).days == 0:

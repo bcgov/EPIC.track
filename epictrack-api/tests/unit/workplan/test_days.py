@@ -18,8 +18,9 @@ import pytest
 
 from api.workplan.core import template as tpl
 from api.workplan.core.days import (
-    TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION, Milestone, PhaseDays, PhaseFacts, deadline,
-    limit_end, phase_days, running_suspension, shared_days, shared_limit)
+    AWAITING_APPROVAL, EXTENDED, NOT_COVERED, TIME_LIMIT_EXTENSION, TIME_LIMIT_RESUMPTION, TIME_LIMIT_SUSPENSION, WITHIN,
+    Milestone, PhaseDays, PhaseFacts, deadline, limit_days, limit_end, phase_days, running_suspension, shared_days,
+    shared_limit, shared_limit_groups)
 
 START = date(2026, 1, 1)
 TODAY = date(2026, 1, 31)
@@ -52,7 +53,7 @@ def test_an_extension_counts_once_it_has_an_actual_date():
 
     assert phase_days(facts, TODAY) == PhaseDays(
         time_allowed=20, extension_days=10, suspended_days=0, days_taken=25, days_left=20, pending_extension_days=30,
-        days_over_limit=15)
+        time_limit=10)
 
 
 @pytest.mark.parametrize("pending, needed", [(0, 5), (3, 2), (5, 0), (9, 0)])
@@ -137,7 +138,24 @@ def test_a_phase_without_a_time_limit_is_allowed_its_planned_length():
     """With no time limit, the planned length is the time allowed, and extensions don't add to it."""
     facts = PhaseFacts(start=START, end=_day(30), time_limit=0, planned_days=45, milestones=[_extension(10)])
 
-    assert phase_days(facts, TODAY).time_allowed == 45
+    days = phase_days(facts, TODAY)
+
+    assert (days.time_allowed, days.time_limit, days.extension_days, days.days_over_limit) == (45, 45, 10, -15)
+
+
+@pytest.mark.parametrize("taken, milestones, status", [
+    (10, [], WITHIN),
+    (15, [_extension(5)], EXTENDED),
+    (15, [_extension(5, actual_date=None)], AWAITING_APPROVAL),
+    (15, [_extension(3), _extension(2, actual_date=None)], AWAITING_APPROVAL),
+    (15, [_extension(4)], NOT_COVERED),
+    (15, [_extension(2), _extension(2, actual_date=None)], NOT_COVERED),
+])
+def test_a_time_limit_s_status_says_whether_extensions_cover_the_days_over(taken, milestones, status):
+    """Within its 10 days, or over them and covered by dated extensions, by ones awaiting approval, or not."""
+    days = phase_days(PhaseFacts(start=START, end=_day(taken), time_limit=10, milestones=milestones), TODAY)
+
+    assert days.limit_status == status
 
 
 def test_days_taken_is_never_below_zero():
@@ -220,6 +238,11 @@ FREE, LEGISLATED, SHARES = (False, False), (True, False), (True, True)
 def test_a_phase_shares_the_time_limit_of_the_nearest_earlier_legislated_phase(phases, index, expected):
     """Only a legislated phase shares, and only with a legislated phase before it."""
     assert shared_limit(phases, index) == expected
+
+
+def test_each_time_limit_is_grouped_once():
+    """An incomplete application's phases: each free phase alone, and the second review with the decision."""
+    assert shared_limit_groups([FREE, LEGISLATED, FREE, LEGISLATED, SHARES]) == [[0], [1], [2], [3, 4]]
 
 
 REVIEW_LIMIT, DECISION_LIMIT = 56, 4
@@ -305,3 +328,30 @@ def test_a_skipped_second_phase_leaves_the_first_the_whole_limit():
 
     assert (days.time_allowed, days.days_over_limit, days.closes_limit) == (60, 3, True)
     assert days.extension_days_needed == 3
+
+
+def test_a_whole_shared_limit_adds_up_both_phases():
+    """The pair's 63 + 4 days against its 60, with a dated extension in one phase and one awaiting approval in the other."""
+    pair = _pair(63, 4, review_milestones=[_extension(5), _resumption(2)],
+                 decision_milestones=[_extension(1, actual_date=None)])
+
+    days = limit_days(pair)
+
+    assert (days.time_allowed, days.extension_days, days.pending_extension_days, days.suspended_days) == (65, 5, 1, 2)
+    assert (days.days_taken, days.days_over_limit, days.days_over) == (65, 5, 0)
+
+
+def test_a_skipped_phase_keeps_its_limit_in_the_whole():
+    """When the CEAO decides, the review alone counts against the pair's 60 days."""
+    review, _ = _pair(58, 4)[0]
+
+    days = limit_days([(review, REVIEW_LIMIT), (None, DECISION_LIMIT)])
+
+    assert (days.time_allowed, days.days_taken, days.days_over_limit) == (60, 58, -2)
+
+
+def test_a_phase_alone_keeps_its_own_days():
+    """Without a shared limit, it's the phase's own count, planned length and all."""
+    alone = phase_days(PhaseFacts(start=START, end=_day(40), time_limit=None, planned_days=30), TODAY)
+
+    assert limit_days([(alone, 0)]) == alone
