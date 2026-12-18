@@ -58,10 +58,10 @@ def boundary(phase, position):
     return next(e for e in events(phase) if e.event_configuration.event_position == position)
 
 
-def first_work_with(client, auth_header, session, wanted):
+def first_work_with(client, auth_header, session, wanted, title="Work plan"):
     """A work from the first template whose regular phases give `wanted(phases)` something."""
     for index, template in enumerate(WorkTemplate.query.order_by(WorkTemplate.work_type_id)):
-        work = create_work(client, auth_header, session, template.work_type_id, f"Work plan {index}")
+        work = create_work(client, auth_header, session, template.work_type_id, f"{title} {index}")
         found = wanted(phases(work))
         if found:
             return work, found
@@ -82,9 +82,9 @@ def first_legislated_with_extension(work_phases):
                 None)
 
 
-def under_way(client, auth_header, session, wanted=first_legislated_with_extension):
+def under_way(client, auth_header, session, wanted=first_legislated_with_extension, title="Work plan"):
     """The phase `wanted` picks, with every phase before it completed and every milestone before its END dated."""
-    work, (phase, extension) = first_work_with(client, auth_header, session, wanted)
+    work, (phase, extension) = first_work_with(client, auth_header, session, wanted, title)
     for earlier in phases(work):
         start = boundary(earlier, EventPositionEnum.START)
         start.actual_date = start.anticipated_date

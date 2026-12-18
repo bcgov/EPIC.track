@@ -12,19 +12,29 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Which of a work's phases share one legislated time limit."""
-from typing import List, Optional
+from collections import defaultdict
+from typing import Dict, List, Optional, Sequence
 
 from api.models import WorkPhase
 from api.models.phase_code import PhaseVisibilityEnum
-from api.workplan.core.days import shared_limit
+from api.workplan.core.days import shared_limit, shared_limit_groups
 
 
 def limit_phases(work_id: int) -> List[WorkPhase]:
     """The work's visible phases in order, skipped ones included, since a skipped phase's time limit still counts."""
-    return WorkPhase.query.filter(
-        WorkPhase.work_id == work_id, WorkPhase.is_deleted.is_(False),
-        WorkPhase.visibility != PhaseVisibilityEnum.HIDDEN.value,
-    ).order_by(WorkPhase.sort_order).all()
+    return limit_phases_by_work([work_id]).get(work_id, [])
+
+
+def limit_phases_by_work(work_ids: Sequence[int]) -> Dict[int, List[WorkPhase]]:
+    """Each work's phases as `limit_phases` reads them, in one query."""
+    phases = defaultdict(list)
+    if work_ids:
+        for phase in WorkPhase.query.filter(
+            WorkPhase.work_id.in_(work_ids), WorkPhase.is_deleted.is_(False),
+            WorkPhase.visibility != PhaseVisibilityEnum.HIDDEN.value,
+        ).order_by(WorkPhase.work_id, WorkPhase.sort_order):
+            phases[phase.work_id].append(phase)
+    return phases
 
 
 def sharing_phases(work_phase: WorkPhase, phases: Optional[List[WorkPhase]] = None) -> List[WorkPhase]:
@@ -33,8 +43,16 @@ def sharing_phases(work_phase: WorkPhase, phases: Optional[List[WorkPhase]] = No
     ids = [phase.id for phase in phases]
     if work_phase.id not in ids:
         return [work_phase]
-    flags = [(bool(phase.legislated), bool(phase.shares_previous_time_limit)) for phase in phases]
-    return [phases[index] for index in shared_limit(flags, ids.index(work_phase.id))]
+    return [phases[index] for index in shared_limit(_flags(phases), ids.index(work_phase.id))]
+
+
+def limit_groups(phases: List[WorkPhase]) -> List[List[WorkPhase]]:
+    """Each time limit among a work's phases (as `limit_phases` reads them) once, as `sharing_phases` gives it."""
+    return [[phases[index] for index in group] for group in shared_limit_groups(_flags(phases))]
+
+
+def _flags(phases: List[WorkPhase]):
+    return [(bool(phase.legislated), bool(phase.shares_previous_time_limit)) for phase in phases]
 
 
 def closing_phase(sharing: List[WorkPhase]) -> WorkPhase:

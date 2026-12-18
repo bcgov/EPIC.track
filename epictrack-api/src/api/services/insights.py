@@ -16,6 +16,7 @@ from flask import current_app
 
 from api.insights import get_insight_generator
 from api.insights.insight_protocol import InsightGenerator
+from api.insights.phase_time_limits import phase_time_limits
 from api.services import authorisation
 from api.utils.roles import Role as KeycloakRole
 
@@ -67,6 +68,13 @@ class InsightService:  # pylint:disable=too-few-public-methods
         )
         insights = insight_generator().fetch_data(filters=filters, staff_id=staff_id, is_underage_toggled=is_underage_toggled)
         return insights
+
+    @classmethod
+    def fetch_phase_time_limits(cls, staff_id: int = None):
+        """Fetch each completed time limit, whether it went over, and whether an extension covered it."""
+        cls._check_auth(one_of_roles=[KeycloakRole.VIEW])
+        current_app.logger.debug(f"Fetch phase time limits {staff_id=}")
+        return phase_time_limits(staff_id)
 
     @classmethod
     def _check_auth(cls, one_of_roles):
