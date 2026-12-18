@@ -15,8 +15,15 @@ import { WorkplanContext } from "../WorkPlanContext";
 import PhaseAccordion from "./PhaseAccordion";
 import { usePhaseTimeline } from "hooks/usePhaseTimeline";
 import { REPORT_ISSUE_LINKS } from "constants/application-constant";
+import { WORK_STATE } from "components/shared/constants";
 
 const CalendarIcon: FC<IconProps> = Icons["CalendarIcon"];
+
+// These works end early rather than complete.
+const ENDED_EARLY_STATES: string[] = [
+  WORK_STATE.WITHDRAWN.value,
+  WORK_STATE.TERMINATED.value,
+];
 
 const dateStyleOptions = [
   { value: "ACTUAL", label: "Actual" },
@@ -43,7 +50,10 @@ const PhaseContainer = () => {
     completedPhases,
     overduePhases,
     isDecisionComplete,
-  } = usePhaseTimeline({ workPhases });
+  } = usePhaseTimeline({
+    workPhases,
+    endedEarly: ENDED_EARLY_STATES.includes(work?.work_state ?? ""),
+  });
 
   const handleExpand = (phaseId: number) => {
     setCachedExpandedPhase(cachedExpandedPhase === phaseId ? null : phaseId);
