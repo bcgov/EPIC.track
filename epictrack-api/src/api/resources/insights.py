@@ -74,3 +74,18 @@ class Phases(Resource):
         args = req.PhaseInsightRequestQueryParameterSchema().load(request.json)
         phase_insights = InsightService.fetch_phase_insights(**args)
         return jsonify(phase_insights), HTTPStatus.OK
+
+
+@cors_preflight("GET")
+@API.route("/phase-time-limits", methods=["GET", "OPTIONS"])
+class PhaseTimeLimits(Resource):
+    """Endpoint resource to return each completed time limit, extended or not"""
+
+    @staticmethod
+    @cors.crossdomain(origin="*")
+    @auth.require
+    @profiletime
+    def get():
+        """Return each completed time limit, whether it went over, and whether an extension covered it."""
+        args = req.PhaseTimeLimitInsightQueryParameterSchema().load(request.args)
+        return jsonify(InsightService.fetch_phase_time_limits(args.get("staff_id"))), HTTPStatus.OK

@@ -1,6 +1,6 @@
 import { Children, FC, useEffect, useRef, useState } from "react";
-import { Grid, Collapse, Link, Button, Stack, Tooltip } from "@mui/material";
-import { ETParagraph, ETDescription, ETCaption2 } from "components/shared";
+import { Grid, Collapse, Link, Button, Stack } from "@mui/material";
+import { ETParagraph, ETDescription } from "components/shared";
 import ETAccordion from "components/shared/accordion/Accordion";
 import ETAccordionDetails from "components/shared/accordion/components/AccordionDetails";
 import ETAccordionSummary from "components/shared/accordion/components/AccordionSummary";
@@ -8,7 +8,6 @@ import Icons from "../icons/index";
 import { IconProps } from "../icons/type";
 import { Palette } from "styles/theme";
 import { exportAccordionChartsToPdf } from "./utils";
-import { CustomSwitch } from "components/shared/CustomSwitch";
 
 const ExpandIcon: FC<IconProps> = Icons["ExpandIcon"];
 
@@ -19,11 +18,7 @@ interface InsightAccordionProps {
   showMoreContent?: React.ReactNode;
   showMoreLabel?: boolean;
   defaultExpanded?: boolean;
-  phaseInsights?: boolean;
-  viewPhaseUnderage?: boolean;
-  setViewPhaseUnderage?: React.Dispatch<React.SetStateAction<boolean>>;
-  onExportAllData?: () => void;
-  isExportingAllData?: boolean;
+  defaultShowMore?: boolean;
 }
 
 const InsightAccordion: React.FC<InsightAccordionProps> = ({
@@ -33,20 +28,16 @@ const InsightAccordion: React.FC<InsightAccordionProps> = ({
   showMoreContent,
   showMoreLabel = false,
   defaultExpanded = false,
-  phaseInsights = false,
-  viewPhaseUnderage = false,
-  setViewPhaseUnderage,
-  onExportAllData,
-  isExportingAllData = false,
+  defaultShowMore = false,
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const [showMore, setShowMore] = useState(false);
+  const [showMore, setShowMore] = useState(defaultShowMore);
 
   const chartsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setShowMore(false);
-  }, [expanded]);
+    setShowMore(defaultShowMore);
+  }, [expanded, defaultShowMore]);
 
   return (
     <ETAccordion
@@ -80,7 +71,7 @@ const InsightAccordion: React.FC<InsightAccordionProps> = ({
               item
               xs={12}
               container
-              justifyContent="space-between"
+              justifyContent="flex-end"
               alignItems={{ xs: "flex-start", sm: "center" }}
               sx={{
                 flexDirection: { xs: "column", sm: "row" },
@@ -88,50 +79,7 @@ const InsightAccordion: React.FC<InsightAccordionProps> = ({
               }}
               style={{ paddingTop: 0, paddingBottom: "8px" }}
             >
-              <Stack
-                direction="row"
-                spacing={1}
-                alignItems="center"
-                sx={{ paddingLeft: { xs: 0, sm: "18px" } }}
-              >
-                {phaseInsights && (
-                  <>
-                    <ETCaption2 color={Palette.neutral.dark}>
-                      VIEW UNDERAGE INSIGHTS
-                    </ETCaption2>
-                    <CustomSwitch
-                      color="primary"
-                      checked={viewPhaseUnderage}
-                      onChange={(e) => setViewPhaseUnderage?.(e.target.checked)}
-                    />
-                  </>
-                )}
-              </Stack>
-              {/* Right side: Button + Show More/Less Link */}
               <Stack direction="row" spacing={1} alignItems="center">
-                {onExportAllData && (
-                  <Tooltip
-                    title={
-                      isExportingAllData
-                        ? "Exporting..."
-                        : "Export all overage and underage data to CSV"
-                    }
-                  >
-                    <span>
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        onClick={onExportAllData}
-                        disabled={isExportingAllData}
-                        sx={{ m: "0.5rem", p: "0.275rem 0.5rem" }}
-                      >
-                        {isExportingAllData
-                          ? "Exporting..."
-                          : "Export all to CSV"}
-                      </Button>
-                    </span>
-                  </Tooltip>
-                )}
                 <Button
                   variant="outlined"
                   size="small"

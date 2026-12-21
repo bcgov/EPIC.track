@@ -1,12 +1,13 @@
+import { TableFilterProvider } from "components/insights/TableFilterContext";
 import { PhaseInsightsContextProvider } from "./PhaseInsightsContext";
-import PhaseInsightsContainer from "./PhaseInsightsContainer";
+import TimeLimits from "./TimeLimits";
 
-const PhaseInsights = () => {
-  return (
+const PhaseInsights = () => (
+  <TableFilterProvider>
     <PhaseInsightsContextProvider>
-      <PhaseInsightsContainer />
+      <TimeLimits />
     </PhaseInsightsContextProvider>
-  );
-};
+  </TableFilterProvider>
+);
 
 export default PhaseInsights;

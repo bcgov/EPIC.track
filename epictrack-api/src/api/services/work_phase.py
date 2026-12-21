@@ -16,7 +16,7 @@ import functools
 from collections import defaultdict
 from datetime import date, datetime, timezone
 from operator import or_
-from typing import List, Dict, Any, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from api.insights.utils import get_days_left_subquery, get_days_taken_subquery, get_extension_days_subquery, get_suspended_days_subquery, get_total_days_subquery, get_work_subquery
 from api.models.ea_act import EAAct
@@ -386,13 +386,23 @@ class WorkPhaseService:  # pylint: disable=too-few-public-methods
         """The phase's days against the time limit it shares with the rest of `sharing`, from the work's events."""
         if own is None or len(sharing) == 1:
             return own
-        members = [
-            (own if phase.id == work_phase.id
-             else cls.phase_days(phase, cls._filter_sort_events(events, phase)) if phase.is_active else None,
+        members = cls.limit_members(sharing, lambda phase: cls._filter_sort_events(events, phase), {work_phase.id: own})
+        return shared_days(members, [phase.id for phase in sharing].index(work_phase.id))
+
+    @classmethod
+    def limit_members(cls, sharing: List[WorkPhase], phase_events: Callable[[WorkPhase], List[Event]],
+                      counted: Optional[Dict[int, PhaseDays]] = None) -> List[Tuple[Optional[PhaseDays], int]]:
+        """The sharing phases as `shared_days` and `limit_days` take them: each one's days, None if skipped, and limit.
+
+        `phase_events` gives a phase's events in order; `counted` holds days already counted, by phase id.
+        """
+        counted = counted or {}
+        return [
+            (counted[phase.id] if phase.id in counted
+             else cls.phase_days(phase, phase_events(phase)) if phase.is_active else None,
              phase.number_of_days or 0)
             for phase in sharing
         ]
-        return shared_days(members, [phase.id for phase in sharing].index(work_phase.id))
 
     @staticmethod
     def extensions_awaiting_approval(events: List[Event]) -> List[Event]:
