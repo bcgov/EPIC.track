@@ -408,7 +408,7 @@ describe("Track events api", () => {
         "event_category:1",
         "event_category:4",
         "event_category:5",
-        "event_type:9",
+        "event_type:8",
         "event_position:START,END",
       ]);
       expect(params.getAll("regions[]")).to.deep.equal(["2"]);

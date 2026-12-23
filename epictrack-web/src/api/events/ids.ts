@@ -14,7 +14,7 @@ export enum EventCategory {
 export enum EventType {
   OPEN_HOUSE = 23,
   VIRTUAL_OPEN_HOUSE = 24,
-  SUBMISSION = 9,
+  SUBMISSION = 8,
 }
 
 /** What a milestone does on a legislated phase's clock. */
