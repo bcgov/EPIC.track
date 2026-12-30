@@ -42,7 +42,7 @@ A command run with `oc exec` shares the API container's memory limit: on dev, `b
 
      If it's on, the apply sends each re-planned work to DEMI. If not, nothing goes to DEMI.
    - Check that the `correct_dates` role exists in Keycloak (realm `eao-epic`), defined the way `extended_edit` is, and is given to the users who fix recorded dates. Under v2 only they can correct a recorded date or delete a dated milestone: `extended_edit` alone no longer allows either.
-3. Backfill: `flask backfill-works` brings every work's v2 settings, then its outcome effects, up to date. The re-plan reads the settings, such as each phase's day basis, and the backfill moves no dates.
+3. Backfill: `flask backfill-works` brings every work's v2 settings, then its outcome effects, up to date. It skips works from a template version after version 1, which take both from their version. The re-plan reads the settings, such as each phase's day basis, and the backfill moves no dates.
 4. Preview: `flask replan-works`. It lists each date that would change, by Lead and work, with the rule that moves it, and writes nothing. `--work-ids 1,2` limits it to some works. Share the preview with the Leads if they want to review it.
 5. Apply: `flask replan-works --apply`, with what `oc debug` prints saved to a file on your machine (`oc debug ... > apply.out 2>&1`). It's the record of the old dates, along with the `_history` tables. Each work is saved in its own transaction, so if the run is cut off, run it again: the works already saved have nothing left to change.
 6. Switch: check where the API gets `PHASE_ENGINE`.
@@ -69,3 +69,5 @@ The web asks for the engine when a work plan's milestones are shown, so a work p
 ## Switching back
 
 Set `PHASE_ENGINE` back to v1 the way it was set to v2, and roll out. The re-planned dates are a day inside v1's Day Zero deadlines, so nothing needs undoing.
+
+This only holds while every work is on version 1 of its template. A work created from a later version, which only the template builder makes, has no legacy actions, so v1 would save its outcomes without doing anything: a withdrawal would leave the work in progress. Once such a work exists, don't switch back.

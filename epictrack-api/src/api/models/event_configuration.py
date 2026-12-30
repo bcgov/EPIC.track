@@ -31,7 +31,7 @@ class EventConfiguration(BaseModelVersioned):
     id = sa.Column(sa.Integer, primary_key=True, autoincrement=True)  # TODO check how it can be inherited from parent TRACK-532
     name = sa.Column(sa.String)
     parent_id = sa.Column(sa.Integer, nullable=True)
-    template_id = sa.Column(sa.ForeignKey('event_templates.id'), nullable=False)
+    template_id = sa.Column(sa.ForeignKey('event_templates.id'), nullable=True)
     event_type_id = sa.Column(sa.ForeignKey('event_types.id'), nullable=False)
     event_position = sa.Column(sa.Enum(EventPositionEnum))
     multiple_days = sa.Column(sa.Boolean, default=False)

@@ -565,7 +565,7 @@ class WorkService:  # pylint: disable=too-many-public-methods
         version = TemplateRepository.load(record)
         work_phases = WorkPlanRepository.create(work, record, version, plan_new_work(version))
         work.current_work_phase_id = work_phases[0].id
-        # Its effects come from its copied actions, as every work's do until the legacy tables go.
+        # Version 1's works get their effects from the copied actions; a later version's got them in create.
         backfill_work_effects(work.id)
         if commit:
             db.session.commit()

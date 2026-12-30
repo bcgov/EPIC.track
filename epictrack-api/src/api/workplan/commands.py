@@ -79,7 +79,10 @@ def replan_works(apply_changes: bool, work_ids: str):
 @click.command("backfill-works")
 @with_appcontext
 def backfill_works():
-    """Bring every work's v2 settings, then its outcome effects, up to date. Both can be run again safely."""
+    """Bring each work's v2 settings, then its outcome effects, up to date. Both can be run again safely.
+
+    A work from a later template version is skipped: it takes both from its version.
+    """
     connection = db.session.connection()
     settings = backfill_settings(connection)
     effects = backfill_effects(connection)

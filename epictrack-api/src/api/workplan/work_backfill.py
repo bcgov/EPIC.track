@@ -286,7 +286,10 @@ def backfill_work_effects(work_id: int) -> None:
     # The effects backfill reads the lineage already written.
     db.session.flush()
     connection = db.session.connection()
-    [actions], lookups = work_effects.load_work_actions(connection, [work_id])
+    works, lookups = work_effects.load_work_actions(connection, [work_id])
+    if not works:
+        return
+    [actions] = works
     effects = work_effects.plan_effects(actions, lookups)
     _apply_updates({"event_configurations": effects.flags})
     work_effects.apply_effects(actions, effects)
