@@ -22,8 +22,13 @@ def query_rows(connection, sql: str, **params) -> List[dict]:
     return [dict(row) for row in connection.execute(sa.text(sql), params).mappings()]
 
 
+# A later version's works have no legacy rows: their settings and effects come from their version.
+_ON_VERSION_ONE = (" AND NOT EXISTS (SELECT 1 FROM work_template_versions v"
+                   " WHERE v.id = w.template_version_id AND v.version > 1)")
+
+
 def only_works(work_ids: Optional[Iterable[int]]) -> Tuple[str, dict]:
-    """A condition keeping only these works (alias w), with its params; empty for every work."""
+    """A condition keeping these works (alias w), or every work, that the backfills bring up to date."""
     if work_ids is None:
-        return "", {}
-    return " AND w.id = ANY(:ids)", {"ids": list(work_ids)}
+        return _ON_VERSION_ONE, {}
+    return _ON_VERSION_ONE + " AND w.id = ANY(:ids)", {"ids": list(work_ids)}

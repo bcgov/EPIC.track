@@ -60,12 +60,12 @@ from api.utils import demi_marks, util
 from api.utils.constants import CANADA_TIMEZONE
 from api.workplan.core.change import ChangeRefusedError, ChangeRequest, Changeset, plan_change
 from api.workplan.core.days import PhaseDays
-from api.workplan.core.effects import PlanEffect
+from api.workplan.core.effects import ADD_PHASES, SET_WORK_STATE, PlanEffect
 from api.workplan.rules import get_rule_set
 from api.workplan.core.work_plan import WorkPlan
 from api.workplan.engine import runs_v2
 from api.workplan.shared_limits import closing_phase, limit_phases, sharing_phases
-from api.workplan.work_backfill import backfill_work, backfill_work_effects
+from api.workplan.work_backfill import backfill_work
 from api.workplan.work_plan_repository import NEW_MILESTONE, WorkPlanRepository
 from api.application_constants import MIN_WORK_START_DATE
 
@@ -448,8 +448,7 @@ class EventService:
             if deferred:
                 cls._effects_pass(event, deferred)
             if changes.added_phases or changes.occurrences:
-                # Their effects come from the legacy actions copied with them, as for a new work.
-                backfill_work_effects(event.work_id)
+                WorkPlanRepository.refresh_effects(event.work_id)
         OutcomeEffectService.apply_work_fields(event, rows)
         event.effects_applied_at = datetime.now(pytz.utc)
 
@@ -1108,16 +1107,18 @@ class EventService:
         if configuration is None:
             return False
         actions = cls._outcome_actions(configuration.id, outcome_id)
+        effects = cls._outcome_effects(configuration.id, outcome_id)
         if any(action.action_id == ActionEnum.SET_WORK_STATE.value
-               and (action.additional_params or {}).get("work_state") in COMPLETING_STATES for action in actions):
+               and (action.additional_params or {}).get("work_state") in COMPLETING_STATES for action in actions) or any(
+                   effect.kind == SET_WORK_STATE and (effect.params or {}).get("work_state") in COMPLETING_STATES
+                   for effect in effects):
             return True
         if getattr(configuration.event_position, "value", configuration.event_position) != EventPositionEnum.END.value:
             return False
         phases = sorted(
             WorkPhase.find_by_params({"work_id": work_phase.work_id, "visibility": PhaseVisibilityEnum.REGULAR.value}),
             key=lambda phase: phase.sort_order)
-        return cls._is_last_phase(work_phase, phases) and not any(
-            action.action_id == ActionEnum.ADD_PHASE.value for action in actions)
+        return cls._is_last_phase(work_phase, phases) and not cls._adds_a_phase(actions, effects)
 
     @classmethod
     def _will_action_add_a_phase(cls, event: Event, outcome_id: int = None) -> bool:
@@ -1134,17 +1135,46 @@ class EventService:
     @classmethod
     def _outcome_adds_a_phase(cls, event_configuration_id: int, outcome_id: Optional[int] = None) -> bool:
         """Whether the outcome, or the configuration's first if none is chosen, adds a phase."""
-        return any(action.action_id == ActionEnum.ADD_PHASE.value
-                   for action in cls._outcome_actions(event_configuration_id, outcome_id))
+        return cls._adds_a_phase(cls._outcome_actions(event_configuration_id, outcome_id),
+                                 cls._outcome_effects(event_configuration_id, outcome_id))
 
     @staticmethod
-    def _outcome_actions(event_configuration_id: int, outcome_id: Optional[int] = None) -> List[ActionConfiguration]:
-        """The active actions of the outcome, or of the configuration's first if none is chosen."""
+    def _adds_a_phase(actions: List[ActionConfiguration], effects: List[OutcomeEffect]) -> bool:
+        # A later template version's works have effects and no actions.
+        return any(action.action_id == ActionEnum.ADD_PHASE.value for action in actions) or any(
+            effect.kind == ADD_PHASES for effect in effects)
+
+    @staticmethod
+    def _chosen_outcome_id(event_configuration_id: int, outcome_id: Optional[int]) -> Optional[int]:
+        if outcome_id is not None:
+            return outcome_id
+        outcomes = OutcomeConfigurationService.find_by_configuration_id(event_configuration_id)
+        return outcomes[0].id if outcomes and outcomes[0] is not None else None
+
+    @classmethod
+    def _outcome_effects(cls, event_configuration_id: int, outcome_id: Optional[int] = None) -> List[OutcomeEffect]:
+        """The active effects of the outcome, or of the configuration's first if none is chosen."""
+        outcome_id = cls._chosen_outcome_id(event_configuration_id, outcome_id)
         if outcome_id is None:
-            outcomes = OutcomeConfigurationService.find_by_configuration_id(event_configuration_id)
-            if not outcomes or outcomes[0] is None:
-                return []
-            outcome_id = outcomes[0].id
+            return []
+        return (
+            db.session.query(OutcomeEffect)
+            .join(OutcomeConfiguration, OutcomeEffect.outcome_configuration_id == OutcomeConfiguration.id)
+            .filter(
+                OutcomeConfiguration.event_configuration_id == event_configuration_id,
+                OutcomeEffect.outcome_configuration_id == outcome_id,
+                OutcomeEffect.is_active.is_(True),
+                OutcomeEffect.is_deleted.is_(False),
+            )
+            .all()
+        )
+
+    @classmethod
+    def _outcome_actions(cls, event_configuration_id: int, outcome_id: Optional[int] = None) -> List[ActionConfiguration]:
+        """The active actions of the outcome, or of the configuration's first if none is chosen."""
+        outcome_id = cls._chosen_outcome_id(event_configuration_id, outcome_id)
+        if outcome_id is None:
+            return []
         return (
             db.session.query(ActionConfiguration)
             .join(OutcomeConfiguration, ActionConfiguration.outcome_configuration_id == OutcomeConfiguration.id)

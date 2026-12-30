@@ -45,6 +45,7 @@ from api.workplan.core.work_plan import Key, PlanCalendarEntry, PlanMilestone, P
 from api.workplan.engine import count_basis
 from api.workplan.shared_limits import limit_phases, sharing_phases
 from api.workplan.template_repository import Lineage, TemplateRepository
+from api.workplan.work_backfill import backfill_work_effects
 from api.workplan.work_gateway import WorkGateway
 
 
@@ -58,11 +59,22 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
     @staticmethod
     def create(work: Work, record: WorkTemplateVersion, version: tpl.Version, plan: List[PlannedPhase]) -> List[WorkPhase]:
         """Write the work's phases, milestones, outcomes and dated events, and return its phases in order."""
-        writer = _Writer(work, TemplateRepository.lineage(record), version)
-        return [
+        writer = _Writer(work, record, version)
+        phases = [
             writer.phase(phase, planned, order)
             for order, (phase, planned) in enumerate(zip(version.phases, plan), start=1)
         ]
+        if not uses_legacy(record):
+            _effects_from_version(work.id)
+        return phases
+
+    @staticmethod
+    def refresh_effects(work_id: int) -> None:
+        """Bring the work's outcome effects up to date once an outcome added phases or occurrences."""
+        if _work_uses_legacy(work_id):
+            backfill_work_effects(work_id)
+        else:
+            _effects_from_version(work_id)
 
     @staticmethod
     def load(work_id: int) -> WorkPlan:
@@ -213,10 +225,12 @@ class WorkPlanRepository:  # pylint: disable=too-few-public-methods
 
 
 class _Writer:  # pylint: disable=too-few-public-methods
-    def __init__(self, work: Work, lineage: Lineage, version: tpl.Version):
+    """Writes a work's rows from its version. Version 1's works also get the legacy rows, so v1 can run them."""
+
+    def __init__(self, work: Work, record: WorkTemplateVersion, version: tpl.Version):
         self.work = work
-        self.lineage = lineage
-        self.legacy = _LegacyOutcomes(version)
+        self.lineage = TemplateRepository.lineage(record)
+        self.legacy = _LegacyOutcomes(version) if uses_legacy(record) else None
 
     def _date(self, day: int) -> datetime:
         return self.work.start_date + timedelta(days=day)
@@ -263,7 +277,7 @@ class _Writer:  # pylint: disable=too-few-public-methods
 
     def _outcomes(self, configuration: EventConfiguration, event: tpl.Event):
         for place, outcome in enumerate(event.outcomes, start=1):
-            legacy = self.legacy.named(event.legacy_event_template_id, outcome.name)
+            legacy = self.legacy.named(event.legacy_event_template_id, outcome.name) if self.legacy else None
             outcome_configuration = OutcomeConfiguration(
                 event_configuration_id=configuration.id, name=outcome.name, sort_order=place,
                 template_outcome_id=self.lineage.outcomes[(event.key, place)],
@@ -271,7 +285,7 @@ class _Writer:  # pylint: disable=too-few-public-methods
             )
             db.session.add(outcome_configuration)
             db.session.flush()
-            for action in self.legacy.actions(legacy):
+            for action in self.legacy.actions(legacy) if self.legacy else []:
                 # Copied the way the current engine copies them.
                 db.session.add(ActionConfiguration(**ActionConfigurationBodyParameterSchema().load({
                     **ActionTemplateResponseSchema().dump(action),
@@ -295,6 +309,102 @@ class _Writer:  # pylint: disable=too-few-public-methods
             )
             db.session.add(created[milestone.key])
             db.session.flush()
+
+
+class _Targets:  # pylint: disable=too-few-public-methods
+    """A version's effect targets as a work's rows: the latest active copy of the phase code, in a regular phase.
+
+    A target in a phase an earlier effect adds stays on the template, unless a copy follows the milestone's phase.
+    An effect with nothing else to aim at, as when its phase was skipped, is dropped, as on version 1.
+    """
+
+    def __init__(self, work_id: int, lineage: Lineage):
+        self.lineage = lineage
+        codes = {template_id: code for code, template_id in lineage.phases.items()}
+        keys = {template_id: key for key, template_id in lineage.events.items()}
+        self.phases = defaultdict(list)
+        for phase in WorkPhase.query.filter_by(work_id=work_id, is_active=True, is_deleted=False):
+            self.phases[codes.get(phase.template_phase_id)].append(phase)
+        self.configurations = defaultdict(list)
+        for configuration, phase in db.session.query(EventConfiguration, WorkPhase).join(WorkPhase).filter(
+                WorkPhase.work_id == work_id, WorkPhase.is_active.is_(True), WorkPhase.is_deleted.is_(False),
+                EventConfiguration.is_active.is_(True), EventConfiguration.is_deleted.is_(False)):
+            self.configurations[keys.get(configuration.template_event_id)].append((phase, configuration))
+
+    def of(self, effect: tpl.Effect, source: WorkPhase, added: set, version: tpl.Version) -> Optional[dict]:
+        """The effect's target columns, or None if it has nothing to aim at."""
+        targets = {"target_work_phase_id": None, "target_event_configuration_id": None,
+                   "target_template_phase_id": None, "target_template_event_id": None}
+        code = effect.target_phase_code_id
+        if code is not None and effect.kind == ADD_PHASES:
+            targets["target_template_phase_id"] = self.lineage.phases[code]
+        elif code is not None:
+            phase = self._latest([(p, p) for p in self.phases[code]], source, code in added)
+            if phase is None:
+                return None
+            targets["target_work_phase_id"] = phase.id
+        key = effect.target_event_key
+        if key is not None:
+            phase_code = version.event_by_key(key)[0].phase_code_id
+            configuration = self._latest(self.configurations[key], source, phase_code in added)
+            if configuration is not None:
+                targets["target_event_configuration_id"] = configuration.id
+            elif phase_code in added:
+                targets["target_template_event_id"] = self.lineage.events[key]
+            else:
+                return None
+        return targets
+
+    @staticmethod
+    def _latest(rows: list, source: WorkPhase, outcome_adds: bool):
+        rows = [(phase, row) for phase, row in rows if phase.visibility == PhaseVisibilityEnum.REGULAR]
+        if outcome_adds and all(phase.sort_order <= source.sort_order for phase, _ in rows):
+            return None
+        if not rows:
+            return None
+        return max(rows, key=lambda pair: (pair[0].sort_order, pair[1].id))[1]
+
+
+def _effects_from_version(work_id: int) -> None:
+    """Write or update a later version's work's outcome effects from its version."""
+    db.session.flush()
+    work = db.session.get(Work, work_id)
+    record = db.session.get(WorkTemplateVersion, work.template_version_id)
+    version, lineage = TemplateRepository.load(record), TemplateRepository.lineage(record)
+    outcomes = {template_id: version.event_by_key(key)[1].outcomes[place - 1]
+                for (key, place), template_id in lineage.outcomes.items()}
+    targets = _Targets(work_id, lineage)
+    for outcome_configuration, work_phase in db.session.query(OutcomeConfiguration, WorkPhase).join(
+            EventConfiguration, OutcomeConfiguration.event_configuration_id == EventConfiguration.id).join(
+            WorkPhase, EventConfiguration.work_phase_id == WorkPhase.id).filter(WorkPhase.work_id == work_id):
+        outcome = outcomes.get(outcome_configuration.template_outcome_id)
+        if outcome is None:
+            continue
+        current = {row.sort_order: row for row in OutcomeEffect.query.filter_by(
+            outcome_configuration_id=outcome_configuration.id)}
+        added = set()
+        for order, effect in enumerate(outcome.effects, start=1):
+            aimed = targets.of(effect, work_phase, added, version)
+            if effect.kind == ADD_PHASES:
+                added.add(effect.target_phase_code_id)
+            row = current.get(order)
+            if aimed is None:
+                if row is not None:
+                    db.session.delete(row)
+                continue
+            columns = {"kind": effect.kind, "params": dict(effect.params), **aimed}
+            if row is None:
+                db.session.add(OutcomeEffect(outcome_configuration_id=outcome_configuration.id, sort_order=order,
+                                             **columns))
+            for column, value in columns.items() if row is not None else ():
+                if getattr(row, column) != value:
+                    setattr(row, column, value)
+    db.session.flush()
+
+
+def uses_legacy(record: Optional[WorkTemplateVersion]) -> bool:
+    """Whether a version's works have legacy rows: version 1's do, and works with no version."""
+    return record is None or record.version == 1
 
 
 class _LegacyOutcomes:
@@ -414,9 +524,9 @@ def _add_phases(work_id: int, changes: Changeset) -> Dict[Key, int]:
         return {}
     work = db.session.get(Work, work_id)
     record = db.session.get(WorkTemplateVersion, work.template_version_id)
-    version, lineage = TemplateRepository.load(record), TemplateRepository.lineage(record)
-    by_template_phase = {lineage.phases[phase.phase_code_id]: phase for phase in version.phases}
-    writer, ids = _Writer(work, lineage, version), {}
+    version = TemplateRepository.load(record)
+    writer, ids = _Writer(work, record, version), {}
+    by_template_phase = {writer.lineage.phases[phase.phase_code_id]: phase for phase in version.phases}
     for spec in changes.added_phases:
         after = db.session.get(WorkPhase, ids.get(spec["after"], spec["after"]))
         for later in WorkPhase.query.filter(WorkPhase.work_id == work_id, WorkPhase.sort_order > after.sort_order):
@@ -427,6 +537,12 @@ def _add_phases(work_id: int, changes: Changeset) -> Dict[Key, int]:
         start, end = ((spec[name] - work.start_date.date()).days for name in ("start", "end"))
         ids[spec["key"]] = writer.phase(phase, plan_phase(phase, start, end), after.sort_order + 1).id
     return ids
+
+
+def _work_uses_legacy(work_id: int) -> bool:
+    work = db.session.get(Work, work_id)
+    return uses_legacy(db.session.get(WorkTemplateVersion, work.template_version_id)
+                       if work.template_version_id else None)
 
 
 def _occurrence(spec: dict) -> EventConfiguration:

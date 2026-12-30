@@ -30,7 +30,7 @@ class OutcomeEffect(BaseModelVersioned):  # pylint: disable=too-few-public-metho
     kind = sa.Column(sa.String(50), nullable=False)
     target_work_phase_id = sa.Column(sa.ForeignKey("work_phases.id"), nullable=True)
     target_event_configuration_id = sa.Column(sa.ForeignKey("event_configurations.id"), nullable=True)
-    # Version 1's rows, for a phase ADD_PHASES adds and for a target in one an earlier effect adds.
+    # The work's template version's rows, for a phase ADD_PHASES adds and for a target in one an earlier effect adds.
     target_template_phase_id = sa.Column(sa.ForeignKey("template_phases.id"), nullable=True)
     target_template_event_id = sa.Column(sa.ForeignKey("template_events.id"), nullable=True)
     params = sa.Column(JSONB, nullable=False, default=dict)
