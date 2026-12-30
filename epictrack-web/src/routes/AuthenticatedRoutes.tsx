@@ -22,6 +22,8 @@ import Settings from "components/settings";
 import MyUpdates from "components/myUpdates";
 import MyCalendar from "components/myCalendar";
 import { ElevatedRoleEnum } from "models/elevated_role";
+import WorkTemplateList from "components/workTemplates/WorkTemplateList";
+import WorkTemplateEditor from "components/workTemplates/editor/WorkTemplateEditor";
 
 const AuthenticatedRoutes = () => {
   const isAuthorized = useAppSelector((state) => state.user.isAuthorized);
@@ -76,6 +78,13 @@ const AuthenticatedRoutes = () => {
       <Route path="/work-plan" element={<WorkPlan />} />
       <Route element={<AuthGate allowed={[ROLES.MANAGE_USERS]} />}>
         <Route path="/admin/settings" element={<Settings />} />
+      </Route>
+      <Route element={<AuthGate allowed={[ROLES.MANAGE_TEMPLATES]} />}>
+        <Route path="/admin/work-templates" element={<WorkTemplateList />} />
+        <Route
+          path="/admin/work-templates/:templateId/versions/:version"
+          element={<WorkTemplateEditor />}
+        />
       </Route>
       <Route path="/" element={<MyWorkPlans />} />
       <Route path="/updates" element={<MyUpdates />} />

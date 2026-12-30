@@ -41,6 +41,7 @@ class WorkTemplate(BaseModel):
     ea_act_id = sa.Column(sa.ForeignKey("ea_acts.id"), nullable=False)
     name = sa.Column(sa.String(250), nullable=False)
 
+    ea_act = relationship("EAAct")
     versions = relationship(
         "WorkTemplateVersion", back_populates="work_template", order_by="WorkTemplateVersion.version"
     )
