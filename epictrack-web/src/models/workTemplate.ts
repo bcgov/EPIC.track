@@ -1,0 +1,114 @@
+export type WorkTemplateVersionStatus = "DRAFT" | "PUBLISHED" | "RETIRED";
+
+export interface WorkTemplateVersionSummary {
+  id: number;
+  version: number;
+  status: WorkTemplateVersionStatus;
+  change_note: string | null;
+  based_on_version_id: number | null;
+  published_at: string | null;
+  published_by: string | null;
+}
+
+export interface WorkTemplate {
+  id: number;
+  name: string;
+  work_type_id: number;
+  ea_act_id: number;
+  ea_act_name: string;
+  versions: WorkTemplateVersionSummary[];
+}
+
+/** A phase by its phase code, a milestone by its key. */
+export interface TemplateEffect {
+  kind: string;
+  target_phase_code_id: number | null;
+  target_event_key: string | null;
+  params: Record<string, unknown>;
+}
+
+export interface TemplateOutcome {
+  name: string;
+  effects: TemplateEffect[];
+}
+
+export interface TemplateMilestone {
+  key: string;
+  name: string;
+  event_type_id: number;
+  event_category_id: number;
+  visibility: string;
+  event_position: string;
+  role: string | null;
+  /** Empty means the phase's START. */
+  anchor_key: string | null;
+  anchor_point: string;
+  offset_days: number;
+  number_of_days: number;
+  multiple_days: boolean;
+  repeatable: boolean;
+  sets_work_start: boolean;
+  sets_official_start: boolean;
+  outcomes: TemplateOutcome[];
+}
+
+export interface TemplatePhase {
+  phase_code_id: number;
+  name: string;
+  time_limit_kind: string;
+  number_of_days: number;
+  day_basis: string;
+  start_usually_set_by: string;
+  visibility: string;
+  in_default_sequence: boolean;
+  is_intake: boolean;
+  requires_overage_responsibility: boolean;
+  shares_previous_time_limit: boolean;
+  starts_after_day_zero: boolean;
+  events: TemplateMilestone[];
+}
+
+export interface WorkTemplateVersion extends WorkTemplateVersionSummary {
+  work_template_id: number;
+  work_template_name: string;
+  ea_act_name: string;
+  work_type_id: number;
+  ea_act_id: number;
+  rule_set: string;
+  phases: TemplatePhase[];
+}
+
+export interface ParamChoice {
+  value: number | string;
+  label: string;
+  is_active: boolean;
+}
+
+export interface EffectParam {
+  name: string;
+  types: string[];
+  required: boolean;
+  choices?: ParamChoice[];
+}
+
+export interface EffectKindOption {
+  name: string;
+  target: "phase" | "event" | null;
+  target_required: boolean;
+  params: EffectParam[];
+}
+
+export interface TemplateLookup {
+  id: number;
+  name: string;
+  is_active: boolean;
+}
+
+/** What a template's versions can use. */
+export interface WorkTemplateOptions {
+  rule_set: string;
+  roles: string[];
+  effect_kinds: EffectKindOption[];
+  event_types: TemplateLookup[];
+  event_categories: TemplateLookup[];
+}

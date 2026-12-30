@@ -92,6 +92,7 @@ export const ROLES = {
   MANAGE_USERS: "manage_users",
   EXTENDED_EDIT: "extended_edit",
   CORRECT_DATES: "correct_dates",
+  MANAGE_TEMPLATES: "manage_templates",
   RESPONSIBLE_EPD: "Responsible EPD",
   TEAM_LEAD: "Team Lead",
   TEAM_CO_LEAD: "Team Co-Lead",

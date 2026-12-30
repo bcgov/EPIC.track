@@ -128,6 +128,12 @@ export const Routes: RouteType[] = [
         allowedRoles: [ROLES.EXTENDED_EDIT],
         isAuthenticated: true,
       },
+      {
+        name: "Work Templates",
+        path: "/admin/work-templates",
+        allowedRoles: [ROLES.MANAGE_TEMPLATES],
+        isAuthenticated: true,
+      },
     ],
   },
 ];

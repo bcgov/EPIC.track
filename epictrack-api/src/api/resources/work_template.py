@@ -17,7 +17,7 @@ from http import HTTPStatus
 from flask_restx import Namespace, Resource, cors
 
 from api.schemas.response.work_template_response import (
-    WorkTemplateResponseSchema, WorkTemplateVersionSummarySchema, version_tree)
+    WorkTemplateResponseSchema, WorkTemplateVersionSchema, version_tree)
 from api.services.work_template import WorkTemplateService
 from api.utils import auth, profiletime
 from api.utils.util import cors_preflight
@@ -53,4 +53,19 @@ class WorkTemplateVersion(Resource):
     def get(template_id, version):
         """Return a version with its phases, milestones, outcomes and effects."""
         record, tree = WorkTemplateService.find_version(template_id, version)
-        return {**WorkTemplateVersionSummarySchema().dump(record), **version_tree(tree)}, HTTPStatus.OK
+        return {**WorkTemplateVersionSchema().dump(record), **version_tree(tree)}, HTTPStatus.OK
+
+
+@cors_preflight("GET")
+@API.route("/<int:template_id>/options", methods=["GET", "OPTIONS"])
+@API.doc(params={"template_id": "The work template's id"})
+class WorkTemplateOptions(Resource):
+    """Endpoint resource for what a template's versions can use."""
+
+    @staticmethod
+    @cors.crossdomain(origin="*")
+    @auth.require
+    @profiletime
+    def get(template_id):
+        """Return what the template's versions can use."""
+        return WorkTemplateService.find_options(template_id), HTTPStatus.OK

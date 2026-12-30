@@ -37,12 +37,20 @@ class WorkTemplateVersionSummarySchema(Schema):
         return obj.status.value
 
 
+class WorkTemplateVersionSchema(WorkTemplateVersionSummarySchema):
+    """A template version with its template's name and EA Act."""
+
+    work_template_name = fields.Str(attribute="work_template.name")
+    ea_act_name = fields.Str(attribute="work_template.ea_act.name")
+
+
 class WorkTemplateResponseSchema(Schema):
     """A work template and its versions."""
 
     id = fields.Int()
     work_type_id = fields.Int()
     ea_act_id = fields.Int()
+    ea_act_name = fields.Str(attribute="ea_act.name")
     name = fields.Str()
     versions = fields.Nested(WorkTemplateVersionSummarySchema, many=True)
 

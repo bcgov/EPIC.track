@@ -1,7 +1,10 @@
 import React from "react";
-import { configureStore } from "@reduxjs/toolkit";
+import { EnhancedStore, configureStore } from "@reduxjs/toolkit";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import AuthenticatedRoutes from "routes/AuthenticatedRoutes";
+import { RootState } from "store";
+import { workTemplatesApi } from "api/workTemplates";
+import { ROLES } from "constants/application-constant";
 
 const makeStore = (userState: any) => {
   const state = {
@@ -17,10 +20,11 @@ const makeStore = (userState: any) => {
     loadingState: {},
   };
 
+  // A partial state, so typed as cy.mount's store.
   return configureStore({
     reducer: () => state,
     preloadedState: state,
-  });
+  }) as unknown as EnhancedStore<RootState>;
 };
 
 describe("AuthenticatedRoutes", () => {
@@ -70,5 +74,33 @@ describe("AuthenticatedRoutes", () => {
 
     cy.contains("Redirect Target").should("exist");
     cy.get("@removeItem").should("have.been.calledWith", "redirectUrl");
+  });
+
+  describe("the work templates", () => {
+    const mountAs = (roles: string[]) => {
+      cy.stub(workTemplatesApi, "list").resolves([]);
+      cy.mount(
+        <MemoryRouter initialEntries={["/admin/work-templates"]}>
+          <Routes>
+            <Route path="*" element={<AuthenticatedRoutes />} />
+            <Route
+              path="/unauthorized"
+              element={<div>Unauthorized Page</div>}
+            />
+          </Routes>
+        </MemoryRouter>,
+        { reduxStore: makeStore({ userDetail: { roles } }) },
+      );
+    };
+
+    it("are for template managers", () => {
+      mountAs([ROLES.MANAGE_TEMPLATES]);
+      cy.contains("Published Version").should("exist");
+    });
+
+    it("send anyone else to the unauthorized page", () => {
+      mountAs([ROLES.EXTENDED_EDIT]);
+      cy.contains("Unauthorized Page").should("exist");
+    });
   });
 });
