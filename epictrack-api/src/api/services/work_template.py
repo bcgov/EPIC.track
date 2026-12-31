@@ -13,19 +13,23 @@
 # limitations under the License.
 """Reads work template versions, and makes, saves and discards drafts."""
 from collections import Counter
+from datetime import date, timedelta
 from types import NoneType
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from api.exceptions import ResourceExistsError, ResourceNotFoundError, UnprocessableEntityError
+from api.exceptions import BadRequestError, ResourceExistsError, ResourceNotFoundError, UnprocessableEntityError
 from api.models import (
     EventCategory, EventType, FederalInvolvement, Position, ProjectState, TemplatePhase, WorkTemplate,
     WorkTemplateVersion, WorkType, db)
+from api.models.event_category import EventCategoryEnum
 from api.models.work import WorkStateEnum
 from api.models.work_template import WorkTemplateVersionStatus
 from api.services import authorisation
 from api.utils.roles import Role
 from api.workplan.core import template as tpl
+from api.workplan.core.new_work import plan_new_work
 from api.workplan.core.registry import EffectKind
+from api.workplan.core.template_diff import Change, changes
 from api.workplan.core.validation import Problem, find_problems
 from api.workplan.rules import get_rule_set
 from api.workplan.template_repository import TemplateRepository
@@ -42,6 +46,7 @@ _VALUE_PARAMS = {
     "visibility": tpl.EVENT_VISIBILITIES,
     "time_limit_kind": tpl.TIME_LIMIT_KINDS,
 }
+PLANNED_NOTE = "Planned dates need every milestone dated from one in its own phase, with no loops."
 
 
 class WorkTemplateService:
@@ -109,6 +114,29 @@ class WorkTemplateService:
         return record, TemplateRepository.load(record)
 
     @classmethod
+    def check_draft(cls, template_id: int, version: int, data: dict) -> dict:
+        """Check an unsaved tree: its problems, a new work's dates from a start date, and what it changes."""
+        authorisation.check_auth(one_of_roles=(Role.MANAGE_TEMPLATES.value,))
+        record = cls._draft(template_id, version, lock=False)
+        tree, _ = _version_from(data["phases"], TemplateRepository.load(record))
+        cls._check_storable(record, tree)
+        problems = cls.problems(tree)
+        # The planner looks anchors up in their own phase, and follows them.
+        plannable = not any(problem.field == "anchor_key" for problem in problems)
+        return {
+            "problems": problems,
+            "planned": _planned(tree, data["start_date"]) if plannable else None,
+            "planned_note": None if plannable else PLANNED_NOTE,
+            "changes": cls._changes(record, tree),
+        }
+
+    @classmethod
+    def _changes(cls, record: WorkTemplateVersion, tree: tpl.Version) -> Optional[List[Change]]:
+        if record.based_on_version_id is None:
+            return None
+        return changes(TemplateRepository.load(db.session.get(WorkTemplateVersion, record.based_on_version_id)), tree)
+
+    @classmethod
     def delete_draft(cls, template_id: int, version: int) -> None:
         """Discard a draft."""
         authorisation.check_auth(one_of_roles=(Role.MANAGE_TEMPLATES.value,))
@@ -123,9 +151,9 @@ class WorkTemplateService:
         return record
 
     @classmethod
-    def _draft(cls, template_id: int, version: int) -> WorkTemplateVersion:
+    def _draft(cls, template_id: int, version: int, lock: bool = True) -> WorkTemplateVersion:
         # Locked, so a second save or discard waits and then finds the first's change.
-        record = cls._record(template_id, version, lock=True)
+        record = cls._record(template_id, version, lock)
         if record.status != WorkTemplateVersionStatus.DRAFT:
             raise ResourceExistsError(f"Version {version} is {record.status.value.lower()}, so it can't change")
         return record
@@ -169,6 +197,34 @@ def _version_from(phases: List[dict], current: tpl.Version) -> Tuple[tpl.Version
             for phase in phases
         ],
     ), colors
+
+
+def _planned(version: tpl.Version, start: date) -> List[dict]:
+    """A new work's regular phases and the milestones it dates, as creating one from the version writes them."""
+    def on(day: int) -> str:
+        try:
+            return (start + timedelta(days=day)).isoformat()
+        except OverflowError as error:
+            raise BadRequestError("Start date: its planned dates fall outside the dates that can be stored.") from error
+
+    rows = []
+    for phase, planned in zip(version.phases, plan_new_work(version)):
+        if phase.visibility != tpl.REGULAR:
+            continue
+        events = {event.key: event for event in phase.events}
+        rows.append({
+            "phase_code_id": phase.phase_code_id, "name": phase.name,
+            "start_date": on(planned.start_day), "end_date": on(planned.end_day),
+            # A dated child in the Calendar category is a calendar entry, not a milestone.
+            "milestones": [
+                {"key": str(milestone.key), "name": events[milestone.key].name, "date": on(milestone.day)}
+                for milestone in planned.milestones
+                if milestone.dated and not (milestone.source_key
+                                            and events[milestone.key].event_category_id == EventCategoryEnum.CALENDAR.value)
+            ],
+            "undated": sum(1 for milestone in planned.milestones if not milestone.dated),
+        })
+    return rows
 
 
 def _effect_kind(kind: EffectKind) -> dict:

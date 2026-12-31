@@ -18,9 +18,9 @@ from flask_restx import Namespace, Resource, cors
 from marshmallow import ValidationError
 
 from api.exceptions import BadRequestError
-from api.schemas.request.work_template_request import WorkTemplateDraftSchema
+from api.schemas.request.work_template_request import WorkTemplateCheckSchema, WorkTemplateDraftSchema
 from api.schemas.response.work_template_response import (
-    WorkTemplateResponseSchema, WorkTemplateVersionSchema, problem_list, version_tree)
+    WorkTemplateResponseSchema, WorkTemplateVersionSchema, change_list, problem_list, version_tree)
 from api.services.work_template import WorkTemplateService
 from api.utils import auth, profiletime
 from api.utils.util import cors_preflight
@@ -49,6 +49,13 @@ def _readable(messages, path=()) -> list:
         return [line for key, value in messages.items() for line in _readable(value, (*path, key))]
     place = " ".join(str(part + 1) if isinstance(part, int) else str(part).replace("_", " ") for part in path)
     return [f"{place[:1].upper()}{place[1:]}: {message}" for message in messages]
+
+
+def _load(schema):
+    try:
+        return schema.load(API.payload)
+    except ValidationError as err:
+        raise BadRequestError(" ".join(_readable(err.messages))) from err
 
 
 def _version(record, tree) -> dict:
@@ -94,11 +101,7 @@ class WorkTemplateVersion(Resource):
     @profiletime
     def put(template_id, version):
         """Save a draft, with any problems it still has."""
-        try:
-            data = WorkTemplateDraftSchema().load(API.payload)
-        except ValidationError as err:
-            raise BadRequestError(" ".join(_readable(err.messages))) from err
-        record, tree = WorkTemplateService.save_draft(template_id, version, data)
+        record, tree = WorkTemplateService.save_draft(template_id, version, _load(WorkTemplateDraftSchema()))
         return _version(record, tree), HTTPStatus.OK
 
     @staticmethod
@@ -109,6 +112,24 @@ class WorkTemplateVersion(Resource):
         """Discard a draft."""
         WorkTemplateService.delete_draft(template_id, version)
         return "", HTTPStatus.NO_CONTENT
+
+
+@cors_preflight("POST")
+@API.route("/<int:template_id>/versions/<int:version>/check", methods=["POST", "OPTIONS"])
+@API.doc(params={"template_id": "The work template's id", "version": "The version number"})
+class WorkTemplateVersionCheck(Resource):
+    """Endpoint resource for checking a draft's unsaved tree."""
+
+    @staticmethod
+    @cors.crossdomain(origin="*")
+    @auth.require
+    @profiletime
+    def post(template_id, version):
+        """Return an unsaved tree's problems, a new work's planned dates, and its changes, saving nothing."""
+        result = WorkTemplateService.check_draft(template_id, version, _load(WorkTemplateCheckSchema()))
+        changes = result["changes"]
+        return {**result, "problems": problem_list(result["problems"]),
+                "changes": None if changes is None else change_list(changes)}, HTTPStatus.OK
 
 
 @cors_preflight("GET")

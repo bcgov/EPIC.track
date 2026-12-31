@@ -97,6 +97,7 @@ describe("WorkTemplateEditor", () => {
       cy.contains("button", "Save draft").should("not.exist");
       cy.contains("button", "Add a phase").should("not.exist");
       cy.get("[data-testid=template-details] input").should("not.exist");
+      cy.contains("[role=tab]", "Check").should("not.exist");
     });
 
     it("shows a milestone's role and a later phase's settings", () => {

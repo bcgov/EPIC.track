@@ -1,4 +1,5 @@
 import {
+  TemplateCheck,
   TemplateMilestone,
   TemplatePhase,
   WorkTemplate,
@@ -7,6 +8,7 @@ import {
   WorkTemplateVersionSummary,
 } from "models/workTemplate";
 import {
+  TrackTemplateCheckDto,
   TrackTemplateEventDto,
   TrackTemplatePhaseDto,
   TrackWorkTemplateDto,
@@ -65,3 +67,6 @@ export const toWorkTemplateVersion = (
 export const toWorkTemplateOptions = (
   dto: TrackWorkTemplateOptionsDto,
 ): WorkTemplateOptions => dto;
+
+export const toTemplateCheck = (dto: TrackTemplateCheckDto): TemplateCheck =>
+  dto;

@@ -1,16 +1,19 @@
 import { trackClient } from "apiManager/clients";
 import {
+  TemplateCheck,
   TemplatePhase,
   WorkTemplate,
   WorkTemplateOptions,
   WorkTemplateVersion,
 } from "models/workTemplate";
 import {
+  TrackTemplateCheckDto,
   TrackWorkTemplateDto,
   TrackWorkTemplateOptionsDto,
   TrackWorkTemplateVersionDto,
 } from "./dto";
 import {
+  toTemplateCheck,
   toWorkTemplate,
   toWorkTemplateOptions,
   toWorkTemplateVersion,
@@ -50,6 +53,19 @@ export const workTemplatesApi = {
       await trackClient.put<TrackWorkTemplateVersionDto>(
         `work-templates/${draft.work_template_id}/versions/${draft.version}`,
         { updated_at: draft.updated_at, phases },
+      ),
+    ),
+
+  /** The unsaved phases' problems, a new work's dates from `startDate`, and the changes. Saves nothing. */
+  checkDraft: async (
+    draft: WorkTemplateVersion,
+    phases: TemplatePhase[],
+    startDate: string,
+  ): Promise<TemplateCheck> =>
+    toTemplateCheck(
+      await trackClient.post<TrackTemplateCheckDto>(
+        `work-templates/${draft.work_template_id}/versions/${draft.version}/check`,
+        { start_date: startDate, phases },
       ),
     ),
 

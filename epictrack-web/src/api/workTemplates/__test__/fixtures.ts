@@ -1,4 +1,5 @@
 import {
+  TemplateCheck,
   TemplateMilestone,
   TemplatePhase,
   WorkTemplateOptions,
@@ -309,5 +310,79 @@ export const optionsFixture: WorkTemplateOptions = {
   event_categories: [
     { id: 1, name: "Milestone", is_active: true },
     { id: 2, name: "Calendar", is_active: true },
+  ],
+};
+
+/** What checking draftFixture's tree gives, as the check endpoint sends it. */
+export const checkFixture: TemplateCheck = {
+  problems: [
+    {
+      message: "Notification Review / Comment Period: its anchors form a cycle",
+      phase_code_id: 11,
+      event_key: "k-comment",
+      outcome_index: null,
+      effect_index: null,
+      field: "anchor_key",
+    },
+  ],
+  planned: [
+    {
+      phase_code_id: 10,
+      name: "Notification Intake",
+      start_date: "2027-03-01",
+      end_date: "2027-03-21",
+      milestones: [
+        {
+          key: "k-start-1",
+          name: "Start of Notification Intake",
+          date: "2027-03-01",
+        },
+        {
+          key: "k-end-1",
+          name: "Last Day of Intake Phase",
+          date: "2027-03-21",
+        },
+      ],
+      undated: 1,
+    },
+    {
+      phase_code_id: 11,
+      name: "Notification Review",
+      start_date: "2027-03-22",
+      end_date: "2027-05-17",
+      milestones: [
+        {
+          key: "k-start-2",
+          name: "Start of Notification Review",
+          date: "2027-03-22",
+        },
+      ],
+      undated: 0,
+    },
+  ],
+  planned_note: null,
+  changes: [
+    {
+      action: "CHANGED",
+      item: "PHASE",
+      label: "Notification Review",
+      phase_code_id: 11,
+      event_key: null,
+      outcome_index: null,
+      effect_index: null,
+      moved: false,
+      fields: [{ field: "number_of_days", old: 60, new: 56 }],
+    },
+    {
+      action: "ADDED",
+      item: "MILESTONE",
+      label: "Notification Review / Site visit",
+      phase_code_id: 11,
+      event_key: "k-visit",
+      outcome_index: null,
+      effect_index: null,
+      moved: false,
+      fields: [],
+    },
   ],
 };
