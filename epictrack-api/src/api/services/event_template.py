@@ -50,6 +50,7 @@ INTAKE_PHASE_NAMES = (
     "Pre-Application",
     "Pre-Assessment",
     "Pre-EA (EAC Assessment)",
+    "Pre-EA (Exemption Request)",
     "SubStart Pre-Assessment",
     "Transfer Pre-Application",
 )
