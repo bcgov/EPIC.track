@@ -25,6 +25,7 @@ from sqlalchemy.orm import aliased
 from api.models import Event, EventConfiguration, EventTemplate, PhaseCode, WorkPhase
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
 from api.models.phase_code import PhaseVisibilityEnum
+from api.models.template_phase import TemplatePhase
 from api.models.work import Work
 from api.reports.anticipated_schedule_report import EAAnticipatedScheduleReport
 from api.reports.event_rules import (
@@ -34,6 +35,7 @@ from api.reports.thirty_sixty_ninety_report import ThirtySixtyNinetyReport
 from api.workplan.work_backfill import backfill_work
 from tests.utilities.factory_scenarios import TestJwtClaims, TestWorkInfo
 from tests.utilities.factory_utils import factory_work_model
+from tests.utilities.migrations import load_migration
 
 
 MILESTONE, DECISION, PCP = 1, 4, 5
@@ -178,16 +180,37 @@ def test_report_rules_select_todays_events(db, work_type_id):  # pylint: disable
 
 
 def test_intake_phases_are_flagged(db):  # pylint: disable=unused-argument
-    """The phases the reports treated as intake by name are flagged, and no others."""
+    """The phases the reports treat as intake are flagged, and no others."""
     intake_names = {
         "CEAO's Designation Intake", "Extension Pre-Submission", "Minister's Designation Intake",
         "Notification Intake", "Pre-Application (Exemption Request)", "Pre-Application", "Pre-Assessment",
-        "Pre-EA (EAC Assessment)", "SubStart Pre-Assessment", "Transfer Pre-Application",
+        "Pre-EA (EAC Assessment)", "Pre-EA (Exemption Request)", "SubStart Pre-Assessment",
+        "Transfer Pre-Application",
     }
     phase_codes = PhaseCode.query.all()
     flagged = {phase_code.name for phase_code in phase_codes if phase_code.is_intake}
     assert flagged
     assert flagged == intake_names & {phase_code.name for phase_code in phase_codes}
+
+
+def test_exemption_pre_ea_migration_flags_existing_rows(db):  # pylint: disable=unused-argument
+    """The migration flags the phase code, its template phases and existing works' phases, and nothing else."""
+    migration = load_migration("c3f19a7d5e28_flag_exemption_pre_ea_as_intake.py")
+    work = factory_work_model()
+    pre_ea = PhaseCode.query.filter_by(name=migration.PHASE_NAME).one()
+    other = PhaseCode.query.filter_by(is_intake=False).first()
+    pre_ea_phase = _work_phase(work, pre_ea, datetime.now(utc))
+    other_phase = _work_phase(work, other, datetime.now(utc))
+    template_phases = TemplatePhase.query.filter_by(phase_code_id=pre_ea.id).all()
+    assert template_phases
+
+    for is_intake in (False, True):
+        migration.set_intake(db.session.connection(), is_intake)
+        db.session.expire_all()
+
+        assert {row.is_intake for row in (pre_ea, pre_ea_phase, *template_phases)} == {is_intake}
+        assert not other.is_intake
+        assert not other_phase.is_intake
 
 
 def test_work_phase_is_intake(db):  # pylint: disable=unused-argument
