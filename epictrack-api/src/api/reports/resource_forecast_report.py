@@ -329,7 +329,12 @@ class EAResourceForeCastReport(ReportFactory):
             db.session.query(
                 WorkPhase.id.label("end_phase_id"),
             )
-            .filter(WorkPhase.is_active.is_(True), WorkPhase.is_deleted.is_(False))
+            .filter(
+                WorkPhase.is_active.is_(True),
+                WorkPhase.is_deleted.is_(False),
+                # A hidden phase has no milestones until it's used, so it can't be the last one
+                WorkPhase.visibility != PhaseVisibilityEnum.HIDDEN.value,
+            )
             .distinct(WorkPhase.work_id)
             .order_by(WorkPhase.work_id, func.coalesce(WorkPhase.sort_order, WorkPhase.id).desc())
             .subquery()
