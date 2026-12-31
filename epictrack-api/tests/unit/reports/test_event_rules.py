@@ -24,6 +24,7 @@ from sqlalchemy.orm import aliased
 
 from api.models import Event, EventConfiguration, EventTemplate, PhaseCode, WorkPhase
 from api.models.event_template import EventPositionEnum, EventTemplateVisibilityEnum
+from api.models.phase_code import PhaseVisibilityEnum
 from api.models.work import Work
 from api.reports.anticipated_schedule_report import EAAnticipatedScheduleReport
 from api.reports.event_rules import (
@@ -350,3 +351,29 @@ def test_resource_forecast_date_windows_skip_deleted_events(app, db):  # pylint:
     for window in (report._get_less_than_end_date_query(),  # pylint: disable=protected-access
                    report._get_greater_than_report_date_query(report_date)):  # pylint: disable=protected-access
         assert work.id not in {row.work_id for row in db.session.query(window.c.work_id)}
+
+
+def test_resource_forecast_shows_works_ending_in_a_hidden_phase(app, db):  # pylint: disable=unused-argument
+    """A hidden last phase with no milestones, as Exemption Orders have, doesn't drop the work."""
+    g.jwt_oidc_token_info = TestJwtClaims.staff_admin_role
+    report_date = datetime(2025, 12, 15, tzinfo=utc)
+    work = factory_work_model()
+    phase_code = PhaseCode.query.filter_by(is_intake=False).first()
+    last_shown = _work_phase(work, phase_code, report_date - timedelta(days=30))
+    hidden = _work_phase(work, phase_code, report_date + timedelta(days=30),
+                         visibility=PhaseVisibilityEnum.HIDDEN.value)
+    hidden.sort_order = 2
+    hidden.flush()
+    end = _event(work, _configuration(last_shown, MILESTONE, 1, "End", EventPositionEnum.END.value),
+                 report_date + timedelta(days=30))
+    report = EAResourceForeCastReport(filters=None, color_intensity=50)
+
+    def shown():
+        window = report._get_greater_than_report_date_query(report_date)  # pylint: disable=protected-access
+        return work.id in {row.work_id for row in db.session.query(window.c.work_id)}
+
+    assert shown()
+
+    end.actual_date = report_date - timedelta(days=1)
+    end.flush()
+    assert not shown()
