@@ -127,3 +127,50 @@ export interface WorkTemplateOptions {
   event_types: TemplateLookup[];
   event_categories: TemplateLookup[];
 }
+
+/** A milestone a new work dates, and when. */
+export interface PlannedMilestone {
+  key: string;
+  name: string;
+  date: string;
+}
+
+/** A regular phase of a new work planned from a start date. */
+export interface PlannedPhase {
+  phase_code_id: number;
+  name: string;
+  start_date: string;
+  end_date: string;
+  milestones: PlannedMilestone[];
+  /** Its milestones a new work leaves undated until they're added. */
+  undated: number;
+}
+
+export interface TemplateFieldChange {
+  field: string;
+  old: unknown;
+  new: unknown;
+}
+
+/** An item the draft added, removed, or changed from the version it's based on. */
+export interface TemplateChange {
+  action: "ADDED" | "REMOVED" | "CHANGED";
+  item: "PHASE" | "MILESTONE" | "OUTCOME" | "EFFECT";
+  label: string;
+  phase_code_id: number | null;
+  event_key: string | null;
+  outcome_index: number | null;
+  effect_index: number | null;
+  moved: boolean;
+  fields: TemplateFieldChange[];
+}
+
+/** What checking an unsaved draft gives. */
+export interface TemplateCheck {
+  problems: TemplateProblem[];
+  /** Empty while an anchor problem stands, with the note saying why. */
+  planned: PlannedPhase[] | null;
+  planned_note: string | null;
+  /** Empty for a version based on no other. */
+  changes: TemplateChange[] | null;
+}

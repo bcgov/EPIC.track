@@ -1,5 +1,6 @@
-/** WorkTemplateResponseSchema, WorkTemplateVersionSchema plus version_tree, and the options endpoint. */
+/** WorkTemplateResponseSchema, WorkTemplateVersionSchema plus version_tree, and the options and check endpoints. */
 import {
+  TemplateCheck,
   TemplateOutcome,
   TemplateProblem,
   WorkTemplateOptions,
@@ -74,3 +75,5 @@ export interface TrackWorkTemplateVersionDto extends TrackWorkTemplateVersionSum
 }
 
 export type TrackWorkTemplateOptionsDto = WorkTemplateOptions;
+
+export type TrackTemplateCheckDto = TemplateCheck;

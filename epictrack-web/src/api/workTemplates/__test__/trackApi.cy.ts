@@ -1,7 +1,12 @@
 import { AppConfig } from "config";
 import { workTemplatesApi } from "../workTemplatesApi";
 import { WorkTemplateVersion } from "models/workTemplate";
-import { draftFixture, optionsFixture, versionFixture } from "./fixtures";
+import {
+  checkFixture,
+  draftFixture,
+  optionsFixture,
+  versionFixture,
+} from "./fixtures";
 
 const apiPath = new URL(AppConfig.apis.track.baseUrl, window.location.origin)
   .pathname;
@@ -139,6 +144,24 @@ describe("Track work templates api", () => {
     ).as("discard");
     cy.then(() => workTemplatesApi.discardDraft(1, 3));
     cy.wait("@discard");
+  });
+
+  it("checks a draft's unsaved phases from a start date", () => {
+    const phases = draftFixture.phases.slice(1);
+    cy.intercept(
+      {
+        method: "POST",
+        pathname: path("work-templates/1/versions/3/check"),
+      },
+      checkFixture,
+    ).as("check");
+    cy.then(() =>
+      workTemplatesApi.checkDraft(draftFixture, phases, "2027-03-01"),
+    ).should("deep.equal", checkFixture);
+    cy.wait("@check").its("request.body").should("deep.equal", {
+      start_date: "2027-03-01",
+      phases,
+    });
   });
 
   it("reads a template's options", () => {

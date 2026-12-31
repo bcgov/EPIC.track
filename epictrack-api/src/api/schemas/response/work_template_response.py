@@ -19,6 +19,7 @@ from typing import List
 from marshmallow import Schema, fields
 
 from api.workplan.core import template as tpl
+from api.workplan.core.template_diff import Change
 from api.workplan.core.validation import Problem
 
 
@@ -69,10 +70,15 @@ def problem_list(problems: List[Problem]) -> List[dict]:
     return [_jsonable(asdict(problem)) for problem in problems]
 
 
+def change_list(changes: List[Change]) -> List[dict]:
+    """Return each change with where it is, and its settings' old and new values."""
+    return [_jsonable(asdict(change)) for change in changes]
+
+
 def _jsonable(value):
     if isinstance(value, dict):
         return {key: _jsonable(item) for key, item in value.items()}
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_jsonable(item) for item in value]
     if isinstance(value, uuid.UUID):
         return str(value)

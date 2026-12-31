@@ -1,6 +1,8 @@
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { workTemplatesApi } from "api/workTemplates";
+import dayjs from "dayjs";
 import {
+  checkFixture,
   draftFixture,
   optionsFixture,
 } from "api/workTemplates/__test__/fixtures";
@@ -178,7 +180,9 @@ describe("WorkTemplateEditor on a draft", () => {
 
   it("says the problems are from the last save once it changes", () => {
     field("number_of_days").clear().type("30");
-    cy.contains("Save the draft to check it again.");
+    cy.contains(
+      "3 problems as of the last save. Check the draft to update them.",
+    );
   });
 
   it("adds a phase after the selected one, with a START and an END", () => {
@@ -325,5 +329,187 @@ describe("WorkTemplateEditor on a draft", () => {
     field("name").type("!");
     cy.contains("Unsaved changes");
     cy.window().then((win) => expect(leaving(win)).to.equal(true));
+  });
+});
+
+describe("WorkTemplateEditor checking a draft", () => {
+  const checkTab = () => cy.contains("[role=tab]", "Check");
+  const panel = () => cy.get("[data-testid=check-panel]");
+  const runCheck = () => {
+    checkTab().click();
+    panel().contains("button", "Check").click();
+  };
+
+  beforeEach(() => {
+    cy.stub(workTemplatesApi, "getVersion").resolves(draftFixture);
+    cy.stub(workTemplatesApi, "getOptions").resolves(optionsFixture);
+    cy.stub(workTemplatesApi, "saveDraft").as("saveDraft").resolves(saved);
+    cy.stub(workTemplatesApi, "checkDraft")
+      .as("checkDraft")
+      .resolves(checkFixture);
+    mountDraft();
+  });
+
+  it("checks the unsaved phases from today", () => {
+    field("name").clear().type("Intake");
+    runCheck();
+    cy.get("@checkDraft").should("have.been.calledOnce");
+    cy.get("@checkDraft")
+      .its("lastCall.args")
+      .then((args) => {
+        const [draft, phases, start] = args as unknown as [
+          { version: number },
+          TemplatePhase[],
+          string,
+        ];
+        expect(draft.version).to.equal(draftFixture.version);
+        expect(phases[0].name).to.equal("Intake");
+        expect(start).to.equal(dayjs().format("YYYY-MM-DD"));
+      });
+  });
+
+  it("shows the check's problems in place of the save's", () => {
+    runCheck();
+    cy.contains("1 problem");
+    cy.get("[data-testid=version-problems]").should("not.exist");
+    treePhase("Notification Intake").should("not.contain", "problem");
+    treeMilestone("Comment Period").should("contain", "1 problem");
+  });
+
+  it("marks them out of date after an edit", () => {
+    runCheck();
+    cy.contains("[role=tab]", "Settings").click();
+    field("name").type("!");
+    cy.contains(
+      "1 problem as of the last check. Check the draft to update them.",
+    );
+    checkTab().click();
+    panel().should("contain", "Edited since this check.");
+  });
+
+  it("keeps a check current over a save of the tree it checked", () => {
+    field("name").clear().type("Intake");
+    runCheck();
+    cy.contains("[role=tab]", "Settings").click();
+    cy.contains("button", "Save draft").click();
+    cy.get("@saveDraft").should("have.been.calledOnce");
+    checkTab().click();
+    panel().should("contain", "Problems");
+    panel().should("not.contain", "since this check");
+  });
+
+  it("marks a check out of date once a save gives a new phase its code", () => {
+    cy.contains("button", "Add a phase").click();
+    runCheck();
+    cy.contains("[role=tab]", "Settings").click();
+    cy.contains("button", "Save draft").click();
+    cy.get("@saveDraft").should("have.been.calledOnce");
+    checkTab().click();
+    panel().should(
+      "contain",
+      "Saved since this check. Check again to update it.",
+    );
+  });
+
+  it("marks a check out of date once the start date changes", () => {
+    runCheck();
+    panel().should("not.contain", "since this check");
+    const day = dayjs().date() === 15 ? 16 : 15;
+    panel().find('[aria-label^="Choose date"]').click();
+    cy.contains('button[role="gridcell"]', new RegExp(`^${day}$`)).click();
+    panel().should(
+      "contain",
+      "The start date changed since this check. Check again to update it.",
+    );
+  });
+
+  it("replaces every change line on the next check", () => {
+    const added = (name: string) => ({
+      ...checkFixture.changes![1],
+      label: `Notification Review / ${name}`,
+      event_key: `k-${name}`,
+    });
+    cy.get("@checkDraft").invoke("resolves", {
+      ...checkFixture,
+      changes: [added("New milestone"), added("New milestone")],
+    });
+    runCheck();
+    panel().find("li:contains('Added milestone')").should("have.length", 2);
+    cy.contains("[role=tab]", "Settings").click();
+    checkTab().click();
+    cy.get("@checkDraft").invoke("resolves", {
+      ...checkFixture,
+      changes: [added("Site visit"), added("Open house")],
+    });
+    panel().contains("button", "Check").click();
+    panel().should("contain", "Open house");
+    panel().find("li:contains('Added milestone')").should("have.length", 2);
+    panel().should("not.contain", "New milestone");
+  });
+
+  it("goes to a problem's milestone", () => {
+    runCheck();
+    panel().contains("its anchors form a cycle").click();
+    cy.get("[data-testid=milestone-form]");
+    field("name").should("have.value", "Comment Period");
+  });
+
+  it("shows a new work's planned dates and the changes", () => {
+    runCheck();
+    panel().should("contain", "01 Mar 2027 to 21 Mar 2027");
+    panel().should("contain", "Last Day of Intake Phase");
+    panel().should("contain", "21 Mar 2027");
+    panel().should("contain", "1 more milestone isn't dated until it's added.");
+    // Notification Review has none undated, so says nothing of them.
+    panel().should("not.contain", "0 more milestones");
+    panel().should("contain", "Changed phase Notification Review");
+    panel().should("contain", "Time limit (days): 60 → 56");
+    panel().should(
+      "contain",
+      "Added milestone Notification Review / Site visit",
+    );
+  });
+
+  it("says why there are no dates, or no changes", () => {
+    cy.get("@checkDraft").invoke("resolves", {
+      ...checkFixture,
+      planned: null,
+      planned_note:
+        "Planned dates need every milestone dated from one in its own phase, with no loops.",
+      changes: [],
+    });
+    runCheck();
+    panel().should("contain", "Planned dates need every milestone dated");
+    panel().should("contain", "No changes from the version it's based on.");
+  });
+
+  it("shows the save's problems once saved again", () => {
+    runCheck();
+    cy.contains("[role=tab]", "Settings").click();
+    field("name").type("!");
+    cy.contains("button", "Save draft").click();
+    cy.contains("No problems");
+    treeMilestone("Comment Period").should("not.contain", "problem");
+  });
+
+  it("won't check a blank name", () => {
+    field("name").clear();
+    checkTab().click();
+    panel().contains("button", "Check").should("be.disabled");
+  });
+
+  it("gives the reason a check was refused", () => {
+    cy.get("@checkDraft").invoke(
+      "rejects",
+      Object.assign(
+        new Error("Phase code 99 isn't in this template's versions."),
+        {
+          name: "ApiError",
+          status: 422,
+        },
+      ),
+    );
+    runCheck();
+    cy.contains("Phase code 99 isn't in this template's versions.");
   });
 });

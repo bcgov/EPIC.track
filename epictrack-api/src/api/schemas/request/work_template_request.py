@@ -85,3 +85,10 @@ class WorkTemplateDraftSchema(_Part):
 
     updated_at = fields.DateTime(allow_none=True, load_default=None)
     phases = fields.List(fields.Nested(_PhaseSchema), required=True)
+
+
+class WorkTemplateCheckSchema(_Part):
+    """An unsaved draft's phases, and the start date to plan a new work from."""
+
+    start_date = fields.Date(required=True)
+    phases = fields.List(fields.Nested(_PhaseSchema), required=True)
