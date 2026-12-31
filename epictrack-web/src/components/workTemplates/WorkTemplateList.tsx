@@ -1,6 +1,7 @@
 import React from "react";
+import { useNavigate } from "react-router-dom";
 import { MRT_ColumnDef } from "material-react-table";
-import { Grid } from "@mui/material";
+import { Button, Grid } from "@mui/material";
 import dayjs from "dayjs";
 import { workTemplatesApi, draftOf, latestPublished } from "api/workTemplates";
 import { WorkTemplateVersionSummary } from "models/workTemplate";
@@ -8,6 +9,7 @@ import MasterTrackTable from "components/shared/MasterTrackTable";
 import { searchFilter } from "components/shared/MasterTrackTable/filters";
 import { ETGridTitle, ETPageContainer } from "components/shared";
 import { showNotification } from "components/shared/notificationProvider";
+import { isApiError } from "apiManager/apiError";
 import { DISPLAY_DATE_FORMAT } from "constants/application-constant";
 
 interface TemplateRow {
@@ -32,6 +34,21 @@ const publishedText = (version?: WorkTemplateVersionSummary) => {
 const WorkTemplateList = () => {
   const [rows, setRows] = React.useState<TemplateRow[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const navigate = useNavigate();
+
+  const startDraft = React.useCallback(
+    (templateId: number) =>
+      workTemplatesApi
+        .createDraft(templateId)
+        .then((draft) => navigate(versionPath(templateId, draft.version)))
+        .catch((error) =>
+          showNotification(
+            isApiError(error) ? error.message : "Could not start a draft",
+            { type: "error" },
+          ),
+        ),
+    [navigate],
+  );
 
   React.useEffect(() => {
     workTemplatesApi
@@ -90,19 +107,27 @@ const WorkTemplateList = () => {
         accessorFn: (row) =>
           row.draft ? `Version ${row.draft.version}` : "None",
         enableColumnFilter: false,
-        Cell: ({ row, renderedCellValue }) =>
-          row.original.draft ? (
-            <ETGridTitle
-              to={versionPath(row.original.id, row.original.draft.version)}
-            >
-              {renderedCellValue}
-            </ETGridTitle>
-          ) : (
-            renderedCellValue
-          ),
+        Cell: ({ row, renderedCellValue }) => {
+          if (row.original.draft) {
+            return (
+              <ETGridTitle
+                to={versionPath(row.original.id, row.original.draft.version)}
+              >
+                {renderedCellValue}
+              </ETGridTitle>
+            );
+          }
+          // A draft starts as a copy of the latest published version.
+          if (!row.original.published) return renderedCellValue;
+          return (
+            <Button size="small" onClick={() => startDraft(row.original.id)}>
+              Start a draft
+            </Button>
+          );
+        },
       },
     ],
-    [],
+    [startDraft],
   );
 
   return (

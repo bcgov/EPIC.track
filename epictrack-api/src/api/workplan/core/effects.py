@@ -216,6 +216,9 @@ class OutcomeEffects:  # pylint: disable=too-many-instance-attributes,too-few-pu
         """Another occurrence of a milestone, dated from this one or the last one added, or from its phase's start."""
         if effect.occurrence is None:
             return
+        # Its phase was skipped, so it's dropped, as v1's converter drops it.
+        if not any(phase.id == effect.occurrence.milestone.phase_id for phase in self.plan.phases):
+            return
         addition = copy.deepcopy(effect.occurrence)
         milestone = addition.milestone
         if effect.params.get("from_phase_start"):

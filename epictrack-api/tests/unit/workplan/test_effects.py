@@ -209,6 +209,17 @@ def test_an_occurrence_outside_its_phase_refuses_the_outcome():
         _record(_plan(), 12, 5, _occurrence("occ:1", 30))
 
 
+@pytest.mark.parametrize("params", [{}, {"from_phase_start": True}], ids=["from this one", "from the phase start"])
+def test_an_occurrence_in_a_skipped_phase_is_left_out(params):
+    """Its phase was skipped, so the occurrence is dropped."""
+    effect = _occurrence("occ:1", 2, **params)
+    effect.occurrence.milestone.phase_id = 9
+
+    changes = _record(_plan(), 12, 5, effect)
+
+    assert (changes.added, changes.occurrences) == ({}, {})
+
+
 def test_an_anchored_milestone_is_dated_from_this_one():
     """The target follows this milestone from now on, with the offset."""
     plan = _plan()

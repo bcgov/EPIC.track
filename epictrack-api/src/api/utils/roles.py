@@ -27,6 +27,7 @@ class Role(Enum):
     EXTENDED_EDIT = 'extended_edit'
     CORRECT_DATES = 'correct_dates'
     MANAGE_USERS = 'manage_users'
+    MANAGE_TEMPLATES = 'manage_templates'
 
 
 class Membership(Enum):

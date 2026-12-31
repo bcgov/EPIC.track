@@ -14,10 +14,12 @@
 """Work template response schemas."""
 import uuid
 from dataclasses import asdict
+from typing import List
 
 from marshmallow import Schema, fields
 
 from api.workplan.core import template as tpl
+from api.workplan.core.validation import Problem
 
 
 class WorkTemplateVersionSummarySchema(Schema):
@@ -31,6 +33,8 @@ class WorkTemplateVersionSummarySchema(Schema):
     based_on_version_id = fields.Int(allow_none=True)
     published_at = fields.DateTime()
     published_by = fields.Str()
+    # Sent back on a save, which is refused if someone saved in between.
+    updated_at = fields.DateTime(allow_none=True)
 
     def get_status(self, obj):
         """Return the status's name."""
@@ -58,6 +62,11 @@ class WorkTemplateResponseSchema(Schema):
 def version_tree(version: tpl.Version) -> dict:
     """Return a version's phases, milestones, outcomes and effects, keyed as the core keys them."""
     return _jsonable(asdict(version))
+
+
+def problem_list(problems: List[Problem]) -> List[dict]:
+    """Return each problem with where it is."""
+    return [_jsonable(asdict(problem)) for problem in problems]
 
 
 def _jsonable(value):

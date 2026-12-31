@@ -14,7 +14,7 @@
 """The milestone roles and outcome effect kinds a rule set offers: the core's, plus its own."""
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Callable, List, Mapping, Optional, Tuple
+from typing import Callable, List, Mapping, Optional, Tuple, Union
 
 from . import template as tpl
 
@@ -28,7 +28,8 @@ CORE_ROLES = ("TIME_LIMIT_EXTENSION", "TIME_LIMIT_SUSPENSION", "TIME_LIMIT_RESUM
 class EffectKind:
     """An outcome effect kind: what it targets, the params it takes, and any rule of its own.
 
-    `check(effect, source_phase, source_event, version)` returns the effect's problems.
+    `check(effect, source_phase, source_event, version)` returns the effect's problems, each a message or a
+    (field, message) pair.
     """
 
     name: str
@@ -55,20 +56,20 @@ class RuleSet:
 def _target_in_same_phase(effect, source_phase, _source_event, version):
     found = version.event_by_key(effect.target_event_key) if effect.target_event_key else None
     if found and found[0] is not source_phase:
-        return [f"its target '{found[1].name}' is in another phase"]
+        return [("target", f"its target '{found[1].name}' is in another phase")]
     return []
 
 
 def _phase_or_all_later(effect, _source_phase, _source_event, _version):
     if (effect.target_phase_code_id is None) == (effect.params.get("all_later") is not True):
-        return ["needs a target phase or all_later, not both"]
+        return [("target", "needs a target phase or all_later, not both")]
     return []
 
 
 def _known_time_limit_kind(effect, _source_phase, _source_event, _version):
     kind = effect.params.get("time_limit_kind")
     if kind is not None and kind not in tpl.TIME_LIMIT_KINDS:
-        return [f"has an unknown time_limit_kind {kind!r}"]
+        return [("params.time_limit_kind", f"has an unknown time_limit_kind {kind!r}")]
     return []
 
 
@@ -76,10 +77,10 @@ def _occurrence_target(effect, _source_phase, _source_event, version):
     problems = []
     found = version.event_by_key(effect.target_event_key) if effect.target_event_key else None
     if found and not (found[1].repeatable or found[1].visibility == tpl.HIDDEN):
-        problems.append(f"its target '{found[1].name}' isn't repeatable or hidden")
+        problems.append(("target", f"its target '{found[1].name}' isn't repeatable or hidden"))
     visibility = effect.params.get("visibility")
     if visibility is not None and visibility not in tpl.EVENT_VISIBILITIES:
-        problems.append(f"has an unknown visibility {visibility!r}")
+        problems.append(("params.visibility", f"has an unknown visibility {visibility!r}"))
     return problems
 
 
@@ -106,6 +107,12 @@ CORE_EFFECT_KINDS = (
     EffectKind("SET_WORK_START", params={"offset_days": (int,)}),
     EffectKind("CREATE_LINKED_WORK", params={"work_type_id": (int,)}),
 )
+
+
+def run_check(kind: EffectKind, effect, source_phase, source_event, version) -> List[Tuple[Optional[str], str]]:
+    """Return the kind's own problems with the effect as (field, message) pairs."""
+    found: List[Union[str, tuple]] = kind.check(effect, source_phase, source_event, version) if kind.check else []
+    return [item if isinstance(item, tuple) else (None, item) for item in found]
 
 
 def make_rule_set(name, *, default_day_basis, roles=(), effect_kinds=(), checks=()) -> RuleSet:

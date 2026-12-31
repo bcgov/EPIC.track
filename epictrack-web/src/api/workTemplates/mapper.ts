@@ -57,6 +57,8 @@ export const toWorkTemplateVersion = (
   work_type_id: dto.work_type_id,
   ea_act_id: dto.ea_act_id,
   rule_set: dto.rule_set,
+  updated_at: dto.updated_at,
+  problems: dto.problems,
   phases: dto.phases.map(toPhase),
 });
 
