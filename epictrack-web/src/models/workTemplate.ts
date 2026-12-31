@@ -65,7 +65,19 @@ export interface TemplatePhase {
   requires_overage_responsibility: boolean;
   shares_previous_time_limit: boolean;
   starts_after_day_zero: boolean;
+  /** Only a new phase's, taken when the draft is first saved. */
+  color?: string;
   events: TemplateMilestone[];
+}
+
+/** A validator problem, and where it is. */
+export interface TemplateProblem {
+  message: string;
+  phase_code_id: number | null;
+  event_key: string | null;
+  outcome_index: number | null;
+  effect_index: number | null;
+  field: string | null;
 }
 
 export interface WorkTemplateVersion extends WorkTemplateVersionSummary {
@@ -75,6 +87,9 @@ export interface WorkTemplateVersion extends WorkTemplateVersionSummary {
   work_type_id: number;
   ea_act_id: number;
   rule_set: string;
+  /** Sent back on a save, which is refused if the draft changed since. */
+  updated_at: string | null;
+  problems: TemplateProblem[];
   phases: TemplatePhase[];
 }
 

@@ -92,6 +92,13 @@ describe("WorkTemplateEditor", () => {
       });
     });
 
+    it("offers no editing on a published version", () => {
+      cy.contains("Notification Intake");
+      cy.contains("button", "Save draft").should("not.exist");
+      cy.contains("button", "Add a phase").should("not.exist");
+      cy.get("[data-testid=template-details] input").should("not.exist");
+    });
+
     it("shows a milestone's role and a later phase's settings", () => {
       cy.contains(
         "[data-testid=tree-milestone]",

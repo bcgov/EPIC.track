@@ -18,7 +18,7 @@ import pytest
 
 from api.workplan.core import template as tpl
 from api.workplan.core.registry import EffectKind, make_rule_set
-from api.workplan.core.validation import validate_version
+from api.workplan.core.validation import find_problems, validate_version
 from api.workplan.rules import get_rule_set
 from api.workplan.rules.eao import default_day_basis
 
@@ -227,3 +227,46 @@ def test_eao_counts_the_start_as_day_zero_unless_the_day_before_it_was(
     phase = tpl.Phase(phase_code_id=2, name="This", time_limit_kind=kind, starts_after_day_zero=starts_after_day_zero)
 
     assert default_day_basis(phase, previous) == expected
+
+
+LOCATED = [
+    (lambda v: [p.__setattr__("in_default_sequence", False) for p in v.phases], lambda v: (None, None, None, None, None)),
+    (lambda v: v.phases[0].__setattr__("time_limit_kind", "SOMETIMES"), lambda v: (1, None, None, None, "time_limit_kind")),
+    (lambda v: v.phases[1].__setattr__("number_of_days", -1), lambda v: (2, None, None, None, "number_of_days")),
+    (
+        lambda v: setattr(v.phases[0], "shares_previous_time_limit", True),
+        lambda v: (1, None, None, None, "shares_previous_time_limit"),
+    ),
+    (lambda v: v.phases[1].events.pop(0), lambda v: (2, None, None, None, None)),
+    (
+        lambda v: v.phases[0].events[1].__setattr__("role", "WORK_REFERRAL"),
+        lambda v: (1, v.phases[0].events[1].key, None, None, "role"),
+    ),
+    (
+        lambda v: v.phases[1].events[0].__setattr__("anchor_key", v.phases[1].events[1].key),
+        lambda v: (2, v.phases[1].events[0].key, None, None, "anchor_key"),
+    ),
+    (_anchor_in_other_phase, lambda v: (1, v.phases[0].events[1].key, None, None, "anchor_key")),
+    (lambda v: _effects(v)[2].__setattr__("kind", "RENAME_EVENT"), lambda v: (1, v.phases[0].events[0].key, 0, 2, "kind")),
+    (lambda v: _effects(v).append(tpl.Effect("SKIP_EVENTS")), lambda v: (1, v.phases[0].events[0].key, 0, 8, "target")),
+    (
+        lambda v: _effects(v)[4].__setattr__("target_event_key", v.phases[1].events[0].key),
+        lambda v: (1, v.phases[0].events[0].key, 0, 4, "target"),
+    ),
+    (
+        lambda v: _effects(v)[6].params.__setitem__("project_state_id", "13"),
+        lambda v: (1, v.phases[0].events[0].key, 0, 6, "params.project_state_id"),
+    ),
+]
+
+
+@pytest.mark.parametrize("break_it, where", LOCATED)
+def test_each_problem_says_where_it_is(break_it, where):
+    """The phase, milestone, outcome, effect and field it's about, so the editor can show it there."""
+    version = _valid_version()
+    break_it(version)
+
+    problems = find_problems(version, EAO)
+
+    assert where(version) in {(p.phase_code_id, p.event_key, p.outcome_index, p.effect_index, p.field) for p in problems}
+    assert [problem.message for problem in problems] == validate_version(version, EAO)

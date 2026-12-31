@@ -3,9 +3,15 @@ import { List, ListItemButton, ListItemText } from "@mui/material";
 import {
   TemplateMilestone,
   TemplatePhase,
-  WorkTemplateVersion,
+  TemplateProblem,
 } from "models/workTemplate";
-import { days, humanize } from "api/workTemplates";
+import {
+  days,
+  humanize,
+  milestoneProblems,
+  phaseProblems,
+} from "api/workTemplates";
+import { ETCaption2 } from "components/shared";
 
 /** A phase, or one of its milestones when the key is set. */
 export interface TreeSelection {
@@ -35,15 +41,31 @@ const milestoneSummary = (milestone: TemplateMilestone) =>
     .filter(Boolean)
     .join(" · ");
 
+export const problemCount = (count: number) =>
+  `${count} ${count === 1 ? "problem" : "problems"}`;
+
+const ProblemCount = ({ problems }: { problems: TemplateProblem[] }) =>
+  problems.length ? (
+    <ETCaption2 sx={{ color: "error.main", whiteSpace: "nowrap" }}>
+      {problemCount(problems.length)}
+    </ETCaption2>
+  ) : null;
+
 interface TemplateTreeProps {
-  version: WorkTemplateVersion;
+  phases: TemplatePhase[];
+  problems: TemplateProblem[];
   selection?: TreeSelection;
   onSelect: (selection: TreeSelection) => void;
 }
 
-const TemplateTree = ({ version, selection, onSelect }: TemplateTreeProps) => (
+const TemplateTree = ({
+  phases,
+  problems,
+  selection,
+  onSelect,
+}: TemplateTreeProps) => (
   <List dense disablePadding aria-label="Phases and milestones">
-    {version.phases.map((phase) => (
+    {phases.map((phase) => (
       <React.Fragment key={phase.phase_code_id}>
         <ListItemButton
           data-testid="tree-phase"
@@ -57,6 +79,9 @@ const TemplateTree = ({ version, selection, onSelect }: TemplateTreeProps) => (
             primary={phase.name}
             primaryTypographyProps={{ fontWeight: "bold" }}
             secondary={phaseSummary(phase)}
+          />
+          <ProblemCount
+            problems={phaseProblems(problems, phase.phase_code_id)}
           />
         </ListItemButton>
         {phase.events.map((milestone) => (
@@ -75,6 +100,9 @@ const TemplateTree = ({ version, selection, onSelect }: TemplateTreeProps) => (
             <ListItemText
               primary={milestone.name}
               secondary={milestoneSummary(milestone)}
+            />
+            <ProblemCount
+              problems={milestoneProblems(problems, milestone.key)}
             />
           </ListItemButton>
         ))}

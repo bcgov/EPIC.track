@@ -1,6 +1,7 @@
 /** WorkTemplateResponseSchema, WorkTemplateVersionSchema plus version_tree, and the options endpoint. */
 import {
   TemplateOutcome,
+  TemplateProblem,
   WorkTemplateOptions,
   WorkTemplateVersionStatus,
 } from "models/workTemplate";
@@ -67,6 +68,8 @@ export interface TrackWorkTemplateVersionDto extends TrackWorkTemplateVersionSum
   work_type_id: number;
   ea_act_id: number;
   rule_set: string;
+  updated_at: string | null;
+  problems: TemplateProblem[];
   phases: TrackTemplatePhaseDto[];
 }
 

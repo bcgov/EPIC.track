@@ -126,7 +126,7 @@ export const effectTargetName = (
   return undefined;
 };
 
-const paramLabel = (name: string) =>
+export const paramLabel = (name: string) =>
   humanize(name.endsWith("_id") ? name.slice(0, -3) : name);
 
 const paramValue = (value: unknown, param?: EffectParam) => {

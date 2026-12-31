@@ -29,6 +29,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from api.models import OutcomeEffect, db
 from api.workplan.core import template as tpl
+from api.workplan.core.registry import run_check
 from api.workplan.core.validation import param_problems
 from api.workplan.legacy import LegacyTemplateSet, _Builder, _group, _letters, _Source
 from api.workplan.migration_issues import Issue, replace_issues
@@ -270,8 +271,8 @@ class _WorkBuilder(_Builder):  # pylint: disable=too-few-public-methods, too-man
         # Targets come from the work itself, so only the params and the kind's own rule need checking.
         kind = self.rule_set.effect_kinds[effect.kind]
         problems = param_problems(effect, kind)
-        if not problems and kind.check:
-            problems = kind.check(effect, source.phase, source.event, self.version)
+        if not problems:
+            problems = [text for _, text in run_check(kind, effect, source.phase, source.event, self.version)]
         return problems
 
     def _row(self, effect: tpl.Effect, sort_order: int) -> dict:

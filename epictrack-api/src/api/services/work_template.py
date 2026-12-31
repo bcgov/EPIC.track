@@ -11,17 +11,22 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Reads work template versions."""
+"""Reads work template versions, and makes, saves and discards drafts."""
+from collections import Counter
 from types import NoneType
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
-from api.exceptions import ResourceNotFoundError
+from api.exceptions import ResourceExistsError, ResourceNotFoundError, UnprocessableEntityError
 from api.models import (
-    EventCategory, EventType, FederalInvolvement, Position, ProjectState, WorkTemplate, WorkTemplateVersion, WorkType,
-    db)
+    EventCategory, EventType, FederalInvolvement, Position, ProjectState, TemplatePhase, WorkTemplate,
+    WorkTemplateVersion, WorkType, db)
 from api.models.work import WorkStateEnum
+from api.models.work_template import WorkTemplateVersionStatus
+from api.services import authorisation
+from api.utils.roles import Role
 from api.workplan.core import template as tpl
 from api.workplan.core.registry import EffectKind
+from api.workplan.core.validation import Problem, find_problems
 from api.workplan.rules import get_rule_set
 from api.workplan.template_repository import TemplateRepository
 
@@ -50,10 +55,13 @@ class WorkTemplateService:
     @classmethod
     def find_version(cls, template_id: int, version: int) -> Tuple[WorkTemplateVersion, tpl.Version]:
         """Return one version of a template, and its phases, milestones, outcomes and effects."""
-        record = TemplateRepository.find(template_id, version)
-        if record is None:
-            raise ResourceNotFoundError(f"Work template {template_id} has no version {version}")
+        record = cls._record(template_id, version)
         return record, TemplateRepository.load(record)
+
+    @classmethod
+    def problems(cls, version: tpl.Version) -> List[Problem]:
+        """Return the version's problems, each with where it is."""
+        return find_problems(version, get_rule_set(version.rule_set))
 
     @classmethod
     def find_options(cls, template_id: int) -> dict:
@@ -69,6 +77,98 @@ class WorkTemplateService:
             "event_types": [_lookup(row) for row in _rows(EventType)],
             "event_categories": [_lookup(row) for row in _rows(EventCategory)],
         }
+
+    @classmethod
+    def create_draft(cls, template_id: int) -> Tuple[WorkTemplateVersion, tpl.Version]:
+        """Make the template's next version, a copy of its latest published one, as its draft."""
+        authorisation.check_auth(one_of_roles=(Role.MANAGE_TEMPLATES.value,))
+        template = db.session.get(WorkTemplate, template_id)
+        if template is None:
+            raise ResourceNotFoundError(f"Work template {template_id} doesn't exist")
+        draft = next((v for v in template.versions if v.status == WorkTemplateVersionStatus.DRAFT), None)
+        if draft is not None:
+            raise ResourceExistsError(f"Version {draft.version} is already a draft")
+        published = TemplateRepository.find_latest_published(template.work_type_id, template.ea_act_id)
+        if published is None:
+            raise UnprocessableEntityError("The template has no published version to start a draft from")
+        record = TemplateRepository.create_version(template, TemplateRepository.load(published), based_on=published)
+        db.session.commit()
+        return record, TemplateRepository.load(record)
+
+    @classmethod
+    def save_draft(cls, template_id: int, version: int, data: dict) -> Tuple[WorkTemplateVersion, tpl.Version]:
+        """Replace a draft's tree with what the editor sent."""
+        authorisation.check_auth(one_of_roles=(Role.MANAGE_TEMPLATES.value,))
+        record = cls._draft(template_id, version)
+        if data["updated_at"] != record.updated_at:
+            raise ResourceExistsError("The draft changed since it was opened. Reload it to see the changes.")
+        tree, colors = _version_from(data["phases"], TemplateRepository.load(record))
+        cls._check_storable(record, tree)
+        TemplateRepository.save_draft(record, tree, colors)
+        db.session.commit()
+        return record, TemplateRepository.load(record)
+
+    @classmethod
+    def delete_draft(cls, template_id: int, version: int) -> None:
+        """Discard a draft."""
+        authorisation.check_auth(one_of_roles=(Role.MANAGE_TEMPLATES.value,))
+        TemplateRepository.delete_draft(cls._draft(template_id, version))
+        db.session.commit()
+
+    @classmethod
+    def _record(cls, template_id: int, version: int, lock: bool = False) -> WorkTemplateVersion:
+        record = TemplateRepository.find(template_id, version, lock)
+        if record is None:
+            raise ResourceNotFoundError(f"Work template {template_id} has no version {version}")
+        return record
+
+    @classmethod
+    def _draft(cls, template_id: int, version: int) -> WorkTemplateVersion:
+        # Locked, so a second save or discard waits and then finds the first's change.
+        record = cls._record(template_id, version, lock=True)
+        if record.status != WorkTemplateVersionStatus.DRAFT:
+            raise ResourceExistsError(f"Version {version} is {record.status.value.lower()}, so it can't change")
+        return record
+
+    @classmethod
+    def _check_storable(cls, record: WorkTemplateVersion, version: tpl.Version) -> None:
+        """Refuse what the tables can't hold; the problems cover the rest."""
+        codes = Counter(phase.phase_code_id for phase in version.phases)
+        keys = Counter(event.key for _, event in version.events())
+        refusals = [f"Phase code {code} appears more than once" for code, count in codes.items() if count > 1]
+        refusals += [f"Milestone key {key} appears more than once" for key, count in keys.items() if count > 1]
+        # Written as none, it would quietly date the milestone from the phase's start.
+        refusals += [f"{event.name} is dated from a milestone that isn't in the draft"
+                     for _, event in version.events() if event.anchor_key is not None and event.anchor_key not in keys]
+        allowed = {row.phase_code_id for row in TemplatePhase.query.filter(
+            TemplatePhase.template_version_id.in_([record.id, record.based_on_version_id]))}
+        refusals += [f"Phase code {code} isn't in this template's versions"
+                     for code in codes if code >= 0 and code not in allowed]
+        for model, field, label in ((EventType, "event_type_id", "milestone type"),
+                                    (EventCategory, "event_category_id", "milestone category")):
+            used = {getattr(event, field) for _, event in version.events()}
+            known = {row.id for row in model.query.filter(model.id.in_(used))}
+            refusals += [f"There's no {label} {value}" for value in sorted(used - known)]
+        if refusals:
+            raise UnprocessableEntityError(". ".join(refusals) + ".")
+
+
+def _version_from(phases: List[dict], current: tpl.Version) -> Tuple[tpl.Version, Dict[int, str]]:
+    """The draft as plain data, and each new phase's colour."""
+    colors = {phase["phase_code_id"]: phase["color"] for phase in phases if phase.get("color")}
+    return tpl.Version(
+        work_type_id=current.work_type_id, ea_act_id=current.ea_act_id, rule_set=current.rule_set,
+        phases=[
+            tpl.Phase(**{key: value for key, value in phase.items() if key not in ("events", "color")}, events=[
+                tpl.Event(**{key: value for key, value in event.items() if key != "outcomes"}, outcomes=[
+                    tpl.Outcome(outcome["name"], [tpl.Effect(**effect) for effect in outcome["effects"]])
+                    for outcome in event["outcomes"]
+                ])
+                for event in phase["events"]
+            ])
+            for phase in phases
+        ],
+    ), colors
 
 
 def _effect_kind(kind: EffectKind) -> dict:

@@ -1,6 +1,7 @@
 import { AppConfig } from "config";
 import { workTemplatesApi } from "../workTemplatesApi";
-import { optionsFixture, versionFixture } from "./fixtures";
+import { WorkTemplateVersion } from "models/workTemplate";
+import { draftFixture, optionsFixture, versionFixture } from "./fixtures";
 
 const apiPath = new URL(AppConfig.apis.track.baseUrl, window.location.origin)
   .pathname;
@@ -27,17 +28,20 @@ const trackTemplate = {
   ],
 };
 
-// Version 1's milestones still carry their legacy template id.
-const trackVersion = {
-  ...versionFixture,
-  phases: versionFixture.phases.map((phase) => ({
+const asDto = (version: WorkTemplateVersion, legacyId: number | null) => ({
+  ...version,
+  phases: version.phases.map((phase) => ({
     ...phase,
     events: phase.events.map((event) => ({
       ...event,
-      legacy_event_template_id: 99,
+      legacy_event_template_id: legacyId,
     })),
   })),
-};
+});
+
+// Version 1's milestones still carry their legacy template id.
+const trackVersion = asDto(versionFixture, 99);
+const trackDraft = asDto(draftFixture, null);
 
 describe("Track work templates api", () => {
   beforeEach(() => {
@@ -82,6 +86,59 @@ describe("Track work templates api", () => {
       "deep.equal",
       versionFixture,
     );
+  });
+
+  it("starts a draft", () => {
+    cy.intercept(
+      { method: "POST", pathname: path("work-templates/1/drafts") },
+      { statusCode: 201, body: trackDraft },
+    ).as("create");
+    cy.then(() => workTemplatesApi.createDraft(1)).should(
+      "deep.equal",
+      draftFixture,
+    );
+    cy.wait("@create");
+  });
+
+  it("saves a draft's phases with when it was loaded", () => {
+    const phases = draftFixture.phases.slice(1);
+    cy.intercept(
+      { method: "PUT", pathname: path("work-templates/1/versions/3") },
+      trackDraft,
+    ).as("save");
+    cy.then(() => workTemplatesApi.saveDraft(draftFixture, phases)).should(
+      "deep.equal",
+      draftFixture,
+    );
+    cy.wait("@save").its("request.body").should("deep.equal", {
+      updated_at: "2026-12-30T20:00:00.123456+00:00",
+      phases,
+    });
+  });
+
+  it("gives the server's reason when a save is refused", () => {
+    cy.intercept(
+      { method: "PUT", pathname: path("work-templates/1/versions/3") },
+      {
+        statusCode: 409,
+        body: { message: "The draft changed since it was opened." },
+      },
+    );
+    cy.then(() =>
+      workTemplatesApi.saveDraft(draftFixture, draftFixture.phases).then(
+        () => "saved",
+        (error: Error) => error.message,
+      ),
+    ).should("equal", "The draft changed since it was opened.");
+  });
+
+  it("discards a draft", () => {
+    cy.intercept(
+      { method: "DELETE", pathname: path("work-templates/1/versions/3") },
+      { statusCode: 204 },
+    ).as("discard");
+    cy.then(() => workTemplatesApi.discardDraft(1, 3));
+    cy.wait("@discard");
   });
 
   it("reads a template's options", () => {

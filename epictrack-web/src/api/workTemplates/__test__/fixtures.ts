@@ -65,6 +65,8 @@ export const versionFixture: WorkTemplateVersion = {
   based_on_version_id: 20,
   published_at: "2026-12-29T18:00:00+00:00",
   published_by: "jdoe@idir",
+  updated_at: null,
+  problems: [],
   phases: [
     phase(
       10,
@@ -195,6 +197,46 @@ export const versionFixture: WorkTemplateVersion = {
         requires_overage_responsibility: false,
       },
     ),
+  ],
+};
+
+export const draftFixture: WorkTemplateVersion = {
+  ...versionFixture,
+  id: 22,
+  version: 3,
+  status: "DRAFT",
+  change_note: null,
+  based_on_version_id: 21,
+  published_at: null,
+  published_by: null,
+  updated_at: "2026-12-30T20:00:00.123456+00:00",
+  problems: [
+    {
+      message: "Notification Review: number_of_days is negative",
+      phase_code_id: 11,
+      event_key: null,
+      outcome_index: null,
+      effect_index: null,
+      field: "number_of_days",
+    },
+    {
+      message:
+        "Notification Intake / Delegation of PN Decision / CEAO's Decision: SET_DECISION_MAKER needs param 'position_id'",
+      phase_code_id: 10,
+      event_key: "k-deleg",
+      outcome_index: 0,
+      effect_index: 0,
+      field: "params.position_id",
+    },
+    {
+      message:
+        "More than one milestone has sets_work_start: Start of Notification Intake, Delegation of PN Decision",
+      phase_code_id: null,
+      event_key: null,
+      outcome_index: null,
+      effect_index: null,
+      field: "sets_work_start",
+    },
   ],
 };
 
